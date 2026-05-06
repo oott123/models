@@ -8,6 +8,7 @@ from models_pricing.core.fetch import FetchClient, RawDocument
 from models_pricing.core.plugin import PluginContext
 from models_pricing.plugins.anthropic import Plugin as AnthropicPlugin
 from models_pricing.plugins.openai import Plugin as OpenAIPlugin
+from models_pricing.plugins.stepfun import Plugin as StepFunPlugin
 from models_pricing.plugins.xiaomi import Plugin as XiaomiPlugin
 from models_pricing.plugins.zhipu import Plugin as ZhipuPlugin
 
@@ -183,3 +184,56 @@ def test_xiaomi_fixture_parse(tmp_path: Path) -> None:
     assert "mimo-v2-5-tts-voiceclone" not in model_ids
     assert "mimo-v2-5-tts-voicedesign" not in model_ids
     assert "mimo-v2-tts" not in model_ids
+
+
+def test_stepfun_fixture_parse(tmp_path: Path) -> None:
+    content = Path("tests/fixtures/stepfun/details.md").read_text(encoding="utf-8")
+    document = RawDocument(
+        url="https://platform.stepfun.com/docs/zh/guides/pricing/details.md",
+        content=content,
+        retrieved_at=datetime.now(UTC),
+    )
+
+    provider = StepFunPlugin().parse([document], _context(tmp_path))
+
+    turbo_vision = next(model for model in provider.models if model.id == "step-1o-turbo-vision")
+    assert turbo_vision.name == "step-1o-turbo-vision"
+    assert turbo_vision.currency == "CNY"
+    assert turbo_vision.prices.input is not None
+    assert turbo_vision.prices.input.price == Decimal("2.5")
+    assert turbo_vision.prices.cache_read is not None
+    assert turbo_vision.prices.cache_read.price == Decimal("0.5")
+    assert turbo_vision.prices.output is not None
+    assert turbo_vision.prices.output.price == 8
+
+    step3 = next(model for model in provider.models if model.id == "step-3")
+    assert step3.prices.input is not None
+    assert step3.prices.input.type == "tiered"
+    assert step3.prices.input.basis == "input_output_tokens"
+    assert [tier.price for tier in step3.prices.input.tiers] == [Decimal("1.5"), Decimal("1.5"), Decimal("4")]
+    assert step3.prices.input.tiers[0].min_input_tokens == 0
+    assert step3.prices.input.tiers[0].max_input_tokens == 4000
+    assert step3.prices.input.tiers[0].min_output_tokens == 0
+    assert step3.prices.input.tiers[0].max_output_tokens == 4000
+    assert step3.prices.input.tiers[1].min_input_tokens == 0
+    assert step3.prices.input.tiers[1].max_input_tokens == 4000
+    assert step3.prices.input.tiers[1].min_output_tokens == 4001
+    assert step3.prices.input.tiers[1].max_output_tokens is None
+    assert step3.prices.input.tiers[2].min_input_tokens == 4001
+    assert step3.prices.input.tiers[2].max_input_tokens == 64000
+    assert step3.prices.output is not None
+    assert step3.prices.output.type == "tiered"
+    assert [tier.price for tier in step3.prices.output.tiers] == [4, 8, 10]
+
+    audio = next(model for model in provider.models if model.id == "step-1o-audio")
+    assert audio.prices.input is not None
+    assert audio.prices.input.price == 25
+    assert audio.prices.cache_read is not None
+    assert audio.prices.cache_read.price == 5
+    assert audio.prices.output is not None
+    assert audio.prices.output.price == 60
+
+    model_ids = {model.id for model in provider.models}
+    assert "step-audio-r1-1" not in model_ids
+    assert "step-tts-2" not in model_ids
+    assert "step-1x-medium" not in model_ids
