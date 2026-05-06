@@ -7,6 +7,7 @@ from pathlib import Path
 from models_pricing.core.fetch import FetchClient, RawDocument
 from models_pricing.core.plugin import PluginContext
 from models_pricing.plugins.anthropic import Plugin as AnthropicPlugin
+from models_pricing.plugins.kimi import Plugin as KimiPlugin
 from models_pricing.plugins.minimax import Plugin as MinimaxPlugin
 from models_pricing.plugins.openai import Plugin as OpenAIPlugin
 from models_pricing.plugins.stepfun import Plugin as StepFunPlugin
@@ -140,6 +141,45 @@ def test_zhipu_fixture_parse(tmp_path: Path) -> None:
     assert glm47.prices.input.tiers[2].max_input_tokens == 199999
     assert glm47.prices.input.tiers[2].min_output_tokens is None
     assert glm47.prices.input.tiers[2].max_output_tokens is None
+
+
+def test_kimi_fixture_parse(tmp_path: Path) -> None:
+    documents = [
+        RawDocument(
+            url=f"https://platform.kimi.com/docs/pricing/{name}.md",
+            content=Path(f"tests/fixtures/kimi/{name}.md").read_text(encoding="utf-8"),
+            retrieved_at=datetime.now(UTC),
+        )
+        for name in ["chat-k26", "chat-k25", "chat-k2", "chat-v1"]
+    ]
+
+    provider = KimiPlugin().parse(documents, _context(tmp_path))
+
+    k26 = next(model for model in provider.models if model.id == "kimi-k2-6")
+    assert k26.name == "kimi-k2.6"
+    assert k26.currency == "CNY"
+    assert k26.prices.input is not None
+    assert k26.prices.input.price == Decimal("6.50")
+    assert k26.prices.cache_read is not None
+    assert k26.prices.cache_read.price == Decimal("1.10")
+    assert k26.prices.output is not None
+    assert k26.prices.output.price == 27
+    assert k26.metadata["context_window_tokens"] == 262144
+
+    k2_turbo = next(model for model in provider.models if model.id == "kimi-k2-turbo-preview")
+    assert k2_turbo.prices.input is not None
+    assert k2_turbo.prices.input.price == 8
+    assert k2_turbo.prices.output is not None
+    assert k2_turbo.prices.output.price == 58
+
+    v1_128k = next(model for model in provider.models if model.id == "moonshot-v1-128k")
+    assert v1_128k.prices.input is not None
+    assert v1_128k.prices.input.price == 10
+    assert v1_128k.prices.cache_read is None
+    assert v1_128k.prices.output is not None
+    assert v1_128k.prices.output.price == 30
+
+    assert len(provider.models) == 13
 
 
 def test_xiaomi_fixture_parse(tmp_path: Path) -> None:

@@ -19,6 +19,7 @@ def test_list_providers_json() -> None:
     assert [provider["id"] for provider in providers] == [
         "openai",
         "anthropic",
+        "kimi",
         "zhipu",
         "xiaomi",
         "stepfun",
