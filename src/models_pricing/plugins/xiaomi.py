@@ -41,11 +41,11 @@ class Plugin:
 
         domestic_rows = _parse_pricing_table(tables[0], document, currency="CNY")
         overseas_rows = _parse_pricing_table(tables[1], document, currency="USD")
-        domestic_by_model = {row.model_id: row for row in domestic_rows}
+        overseas_by_model = {row.model_id: row for row in overseas_rows}
 
         models = []
-        for row in overseas_rows:
-            model = _model_from_row(row, document, domestic_by_model.get(row.model_id))
+        for row in domestic_rows:
+            model = _model_from_row(row, document, overseas_by_model.get(row.model_id))
             if _has_token_pricing(model.prices):
                 models.append(model)
 
@@ -157,7 +157,7 @@ def _price_tier(value: str, min_input_tokens: int, max_input_tokens: int | None)
     )
 
 
-def _model_from_row(row: _ParsedRow, document: RawDocument, domestic_row: _ParsedRow | None) -> ModelPricing:
+def _model_from_row(row: _ParsedRow, document: RawDocument, overseas_row: _ParsedRow | None) -> ModelPricing:
     prices = PriceSet(
         input=_price_from_tiers(row.input_tiers, document, "Input (Cache Miss)"),
         output=_price_from_tiers(row.output_tiers, document, "Output"),
@@ -169,20 +169,20 @@ def _model_from_row(row: _ParsedRow, document: RawDocument, domestic_row: _Parse
     metadata: dict[str, object] = {
         "source_model_name": row.model_name,
         "source_columns": row.source_columns,
-        "pricing_region": "overseas",
+        "pricing_region": "domestic",
         "rate_limits": {
             "rpm": 100,
             "tpm": 10_000_000,
         },
     }
-    if domestic_row is not None:
-        metadata["domestic_pricing"] = {
-            "currency": domestic_row.currency,
-            "source_columns": domestic_row.source_columns,
+    if overseas_row is not None:
+        metadata["overseas_pricing"] = {
+            "currency": overseas_row.currency,
+            "source_columns": overseas_row.source_columns,
             "prices_per_1m_tokens": {
-                "input": _tier_metadata(domestic_row.input_tiers),
-                "output": _tier_metadata(domestic_row.output_tiers),
-                "cache_read": _tier_metadata(domestic_row.cache_read_tiers),
+                "input": _tier_metadata(overseas_row.input_tiers),
+                "output": _tier_metadata(overseas_row.output_tiers),
+                "cache_read": _tier_metadata(overseas_row.cache_read_tiers),
             },
         }
 

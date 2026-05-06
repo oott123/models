@@ -138,30 +138,32 @@ def test_xiaomi_fixture_parse(tmp_path: Path) -> None:
     provider = XiaomiPlugin().parse([document], _context(tmp_path))
 
     pro = next(model for model in provider.models if model.id == "mimo-v2-5-pro")
-    assert pro.currency == "USD"
+    assert pro.currency == "CNY"
     assert pro.prices.input is not None
     assert pro.prices.input.type == "tiered"
     assert pro.prices.input.tiers[0].min_input_tokens == 0
     assert pro.prices.input.tiers[0].max_input_tokens == 256000
-    assert pro.prices.input.tiers[0].price == 1
+    assert pro.prices.input.tiers[0].price == 7
     assert pro.prices.input.tiers[1].min_input_tokens == 256001
     assert pro.prices.input.tiers[1].max_input_tokens is None
-    assert pro.prices.input.tiers[1].price == 2
+    assert pro.prices.input.tiers[1].price == 14
     assert pro.prices.cache_read is not None
     assert pro.prices.cache_read.type == "tiered"
-    assert pro.prices.cache_read.tiers[0].price == Decimal("0.20")
+    assert pro.prices.cache_read.tiers[0].price == Decimal("1.40")
     assert pro.prices.output is not None
     assert pro.prices.output.type == "tiered"
-    assert pro.prices.output.tiers[1].price == 6
+    assert pro.prices.output.tiers[1].price == 42
     assert pro.prices.cache_write is None
-    assert pro.metadata["domestic_pricing"]["currency"] == "CNY"
+    assert pro.metadata["pricing_region"] == "domestic"
+    assert pro.metadata["overseas_pricing"]["currency"] == "USD"
+    assert pro.metadata["overseas_pricing"]["prices_per_1m_tokens"]["input"][0]["price"] == Decimal("1.00")
 
     flash = next(model for model in provider.models if model.id == "mimo-v2-flash")
     assert flash.prices.input is not None
     assert flash.prices.input.type == "flat"
-    assert flash.prices.input.price == Decimal("0.10")
+    assert flash.prices.input.price == Decimal("0.70")
     assert flash.prices.output is not None
-    assert flash.prices.output.price == Decimal("0.30")
+    assert flash.prices.output.price == Decimal("2.10")
 
     model_ids = {model.id for model in provider.models}
     assert "mimo-v2-5-tts" not in model_ids
