@@ -7,6 +7,7 @@ from pathlib import Path
 from models_pricing.core.fetch import FetchClient, RawDocument
 from models_pricing.core.plugin import PluginContext
 from models_pricing.plugins.anthropic import Plugin as AnthropicPlugin
+from models_pricing.plugins.minimax import Plugin as MinimaxPlugin
 from models_pricing.plugins.openai import Plugin as OpenAIPlugin
 from models_pricing.plugins.stepfun import Plugin as StepFunPlugin
 from models_pricing.plugins.xiaomi import Plugin as XiaomiPlugin
@@ -237,3 +238,40 @@ def test_stepfun_fixture_parse(tmp_path: Path) -> None:
     assert "step-audio-r1-1" not in model_ids
     assert "step-tts-2" not in model_ids
     assert "step-1x-medium" not in model_ids
+
+
+def test_minimax_fixture_parse_text_models_only(tmp_path: Path) -> None:
+    content = Path("tests/fixtures/minimax/pricing-paygo.md").read_text(encoding="utf-8")
+    document = RawDocument(
+        url="https://platform.minimaxi.com/docs/guides/pricing-paygo.md",
+        content=content,
+        retrieved_at=datetime.now(UTC),
+    )
+
+    provider = MinimaxPlugin().parse([document], _context(tmp_path))
+
+    m27 = next(model for model in provider.models if model.id == "minimax-m2-7")
+    assert m27.name == "MiniMax-M2.7"
+    assert m27.currency == "CNY"
+    assert m27.prices.input is not None
+    assert m27.prices.input.price == Decimal("2.1")
+    assert m27.prices.output is not None
+    assert m27.prices.output.price == Decimal("8.4")
+    assert m27.prices.cache_read is not None
+    assert m27.prices.cache_read.price == Decimal("0.42")
+    assert m27.prices.cache_write is not None
+    assert m27.prices.cache_write.price == Decimal("2.625")
+
+    her = next(model for model in provider.models if model.id == "m2-her")
+    assert her.prices.input is not None
+    assert her.prices.input.price == Decimal("2.1")
+    assert her.prices.output is not None
+    assert her.prices.output.price == Decimal("8.4")
+    assert her.prices.cache_read is None
+    assert her.prices.cache_write is None
+
+    model_ids = {model.id for model in provider.models}
+    assert "minimax-m2-1" in model_ids
+    assert "speech-2-8-hd" not in model_ids
+    assert "minimax-hailuo-2-3-fast" not in model_ids
+    assert "music-2-6" not in model_ids
