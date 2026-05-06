@@ -8,6 +8,7 @@ from models_pricing.core.fetch import FetchClient, RawDocument
 from models_pricing.core.plugin import PluginContext
 from models_pricing.plugins.anthropic import Plugin as AnthropicPlugin
 from models_pricing.plugins.openai import Plugin as OpenAIPlugin
+from models_pricing.plugins.xiaomi import Plugin as XiaomiPlugin
 from models_pricing.plugins.zhipu import Plugin as ZhipuPlugin
 
 
@@ -97,3 +98,48 @@ def test_zhipu_fixture_parse(tmp_path: Path) -> None:
     assert glm47.prices.input is not None
     assert glm47.prices.input.type == "tiered"
     assert [tier.price for tier in glm47.prices.input.tiers] == [2, 3, 4]
+
+
+def test_xiaomi_fixture_parse(tmp_path: Path) -> None:
+    content = Path("tests/fixtures/xiaomi/pricing.md").read_text(encoding="utf-8")
+    document = RawDocument(
+        url="https://platform.xiaomimimo.com/static/docs/pricing.md",
+        content=content,
+        retrieved_at=datetime.now(UTC),
+    )
+
+    provider = XiaomiPlugin().parse([document], _context(tmp_path))
+
+    pro = next(model for model in provider.models if model.id == "mimo-v2-5-pro")
+    assert pro.currency == "USD"
+    assert pro.prices.input is not None
+    assert pro.prices.input.type == "tiered"
+    assert pro.prices.input.tiers[0].min_input_tokens == 0
+    assert pro.prices.input.tiers[0].max_input_tokens == 256000
+    assert pro.prices.input.tiers[0].price == 1
+    assert pro.prices.input.tiers[1].min_input_tokens == 256001
+    assert pro.prices.input.tiers[1].max_input_tokens is None
+    assert pro.prices.input.tiers[1].price == 2
+    assert pro.prices.cache_read is not None
+    assert pro.prices.cache_read.type == "tiered"
+    assert pro.prices.cache_read.tiers[0].price == Decimal("0.20")
+    assert pro.prices.output is not None
+    assert pro.prices.output.type == "tiered"
+    assert pro.prices.output.tiers[1].price == 6
+    assert pro.prices.cache_write is not None
+    assert pro.prices.cache_write.price == 0
+    assert pro.metadata["domestic_pricing"]["currency"] == "CNY"
+
+    flash = next(model for model in provider.models if model.id == "mimo-v2-flash")
+    assert flash.prices.input is not None
+    assert flash.prices.input.type == "flat"
+    assert flash.prices.input.price == Decimal("0.10")
+    assert flash.prices.output is not None
+    assert flash.prices.output.price == Decimal("0.30")
+
+    tts = next(model for model in provider.models if model.id == "mimo-v2-5-tts")
+    assert tts.prices.input is None
+    assert tts.prices.output is None
+    assert tts.prices.cache_read is None
+    assert tts.prices.cache_write is not None
+    assert tts.prices.cache_write.price == 0
