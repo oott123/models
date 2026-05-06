@@ -1,0 +1,98 @@
+# Models Pricing
+
+Fetch model pricing from provider public pages and export a normalized JSON dataset.
+
+The first implementation includes built-in plugins for:
+
+- `openai`
+- `anthropic`
+
+The project intentionally avoids Playwright, Selenium, Puppeteer, and other headless browser dependencies. Plugins should use public JSON/CSV/Markdown, HTML parsing, or stable regular expressions. Unknown or unpublished prices are exported as `null`; `0` is only for prices that are explicitly free.
+
+## Install
+
+```bash
+uv sync
+```
+
+## CLI
+
+List providers:
+
+```bash
+uv run models-pricing list-providers --json
+```
+
+Export all providers:
+
+```bash
+uv run models-pricing export --pretty
+```
+
+Export selected providers to a file:
+
+```bash
+uv run models-pricing export --provider openai --provider anthropic --output pricing.json --pretty
+```
+
+Options:
+
+- `--provider <id>` can be repeated.
+- `--all` runs all built-in providers. This is also the default when no provider is given.
+- `--cache-dir <path>` defaults to `.cache/models-pricing`.
+- `--cache-ttl <seconds>` defaults to `86400`.
+- `--no-cache` refreshes requests and skips cache reads.
+- `--strict` exits non-zero if any plugin fails.
+- `--pretty` formats JSON with indentation.
+
+## JSON Shape
+
+The export has a stable top-level shape:
+
+```json
+{
+  "schema_version": "1.0",
+  "generated_at": "2026-05-06T00:00:00Z",
+  "providers": []
+}
+```
+
+Each model includes six price fields:
+
+- `input`
+- `output`
+- `cache_read`
+- `cache_write`
+- `cache_write_long`
+- `implicit_cache_read`
+
+Each price is either `null`, a flat price, or a tiered price. Tiered prices are based on input tokens and use `min_input_tokens` and `max_input_tokens` bounds.
+
+All token prices are normalized to `per_1m_tokens`. Provider native currency is preserved, currently as ISO 4217 currency codes such as `USD`.
+
+## Development
+
+Run tests:
+
+```bash
+uv run pytest
+```
+
+Built-in plugins live under `src/models_pricing/plugins`. A plugin exposes a `Plugin` class with:
+
+- `provider_id`
+- `provider_name`
+- `homepage`
+- `sources`
+- `fetch(context)`
+- `parse(documents, context)`
+
+Default tests use local fixtures and do not access the network.
+
+Refresh pricing fixtures from provider pages:
+
+```bash
+bash scripts/download-fixtures.sh
+```
+
+OpenAI is downloaded from `https://developers.openai.com/api/docs/pricing.md`, which exposes the pricing page source in a machine-readable Markdown/MDX form. Anthropic is downloaded from `https://platform.claude.com/docs/en/about-claude/pricing.md`.

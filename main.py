@@ -1,5 +1,4 @@
-def main():
-    print("Hello from models!")
+from models_pricing.cli import main
 
 
 if __name__ == "__main__":

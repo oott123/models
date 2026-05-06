@@ -1,0 +1,120 @@
+from __future__ import annotations
+
+import hashlib
+import json
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+import httpx
+
+
+class FetchError(RuntimeError):
+    pass
+
+
+@dataclass(frozen=True)
+class RawDocument:
+    url: str
+    content: str
+    retrieved_at: datetime
+    content_type: str | None = None
+
+    def json(self) -> Any:
+        return json.loads(self.content)
+
+
+class FetchClient:
+    def __init__(
+        self,
+        cache_dir: Path,
+        *,
+        cache_ttl: int = 86400,
+        no_cache: bool = False,
+        timeout: float = 20.0,
+    ) -> None:
+        self.cache_dir = cache_dir
+        self.cache_ttl = cache_ttl
+        self.no_cache = no_cache
+        self.timeout = timeout
+        self.headers = {
+            "User-Agent": "models-pricing/0.1 (+https://github.com/)",
+            "Accept": "text/html,application/json,text/plain;q=0.9,*/*;q=0.8",
+        }
+
+    def get_text(
+        self,
+        url: str,
+        *,
+        headers: dict[str, str] | None = None,
+        cache_key: str | None = None,
+    ) -> RawDocument:
+        key = cache_key or url
+        cached = self._read_cache(url, key)
+        if cached is not None:
+            return cached
+
+        request_headers = {**self.headers, **(headers or {})}
+        try:
+            with httpx.Client(timeout=self.timeout, follow_redirects=True) as client:
+                response = client.get(url, headers=request_headers)
+                response.raise_for_status()
+        except httpx.HTTPError as exc:
+            raise FetchError(f"failed to fetch {url}: {exc}") from exc
+
+        document = RawDocument(
+            url=str(response.url),
+            content=response.text,
+            retrieved_at=datetime.now(UTC),
+            content_type=response.headers.get("content-type"),
+        )
+        self._write_cache(key, document)
+        return document
+
+    def get_json(
+        self,
+        url: str,
+        *,
+        headers: dict[str, str] | None = None,
+        cache_key: str | None = None,
+    ) -> RawDocument:
+        request_headers = {"Accept": "application/json", **(headers or {})}
+        document = self.get_text(url, headers=request_headers, cache_key=cache_key)
+        document.json()
+        return document
+
+    def _cache_path(self, key: str) -> Path:
+        digest = hashlib.sha256(key.encode("utf-8")).hexdigest()
+        return self.cache_dir / f"{digest}.json"
+
+    def _read_cache(self, url: str, key: str) -> RawDocument | None:
+        if self.no_cache:
+            return None
+        path = self._cache_path(key)
+        if not path.exists():
+            return None
+        try:
+            payload = json.loads(path.read_text(encoding="utf-8"))
+            retrieved_at = datetime.fromisoformat(payload["retrieved_at"])
+        except (OSError, KeyError, ValueError, json.JSONDecodeError):
+            return None
+        age = datetime.now(UTC) - retrieved_at
+        if age.total_seconds() > self.cache_ttl:
+            return None
+        return RawDocument(
+            url=payload.get("url", url),
+            content=payload["content"],
+            retrieved_at=retrieved_at,
+            content_type=payload.get("content_type"),
+        )
+
+    def _write_cache(self, key: str, document: RawDocument) -> None:
+        self.cache_dir.mkdir(parents=True, exist_ok=True)
+        payload = {
+            "url": document.url,
+            "retrieved_at": document.retrieved_at.isoformat(),
+            "content_type": document.content_type,
+            "content": document.content,
+        }
+        self._cache_path(key).write_text(json.dumps(payload), encoding="utf-8")
