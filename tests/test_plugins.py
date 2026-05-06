@@ -37,9 +37,31 @@ def test_openai_fixture_parse(tmp_path: Path) -> None:
     assert model.prices.cache_read.price == Decimal("0.10")
     assert model.prices.cache_write is None
 
-    mdx_model = next(model for model in provider.models if model.id == "gpt-5-5-272k-context-length")
+    mdx_model = next(model for model in provider.models if model.id == "gpt-5-5")
+    assert mdx_model.name == "gpt-5.5"
+    assert "gpt-5-5-272k-context-length" not in {model.id for model in provider.models}
     assert mdx_model.prices.input is not None
-    assert mdx_model.prices.input.price == Decimal("5")
+    assert mdx_model.prices.input.type == "tiered"
+    assert mdx_model.prices.input.tiers[0].min_input_tokens == 0
+    assert mdx_model.prices.input.tiers[0].max_input_tokens == 271999
+    assert mdx_model.prices.input.tiers[0].price == Decimal("5")
+    assert mdx_model.prices.input.tiers[1].min_input_tokens == 272000
+    assert mdx_model.prices.input.tiers[1].max_input_tokens is None
+    assert mdx_model.prices.input.tiers[1].price == Decimal("10")
+    assert mdx_model.prices.cache_read is not None
+    assert mdx_model.prices.cache_read.type == "tiered"
+    assert mdx_model.prices.cache_read.tiers[1].price == Decimal("1.0")
+    assert mdx_model.prices.output is not None
+    assert mdx_model.prices.output.type == "tiered"
+    assert mdx_model.prices.output.tiers[1].price == Decimal("45.0")
+
+    gpt55pro = next(model for model in provider.models if model.id == "gpt-5-5-pro")
+    assert gpt55pro.prices.input is not None
+    assert gpt55pro.prices.input.type == "tiered"
+    assert [tier.price for tier in gpt55pro.prices.input.tiers] == [Decimal("30"), Decimal("60")]
+    assert gpt55pro.prices.output is not None
+    assert gpt55pro.prices.output.type == "tiered"
+    assert [tier.price for tier in gpt55pro.prices.output.tiers] == [Decimal("180"), Decimal("270.0")]
 
 
 def test_anthropic_fixture_parse(tmp_path: Path) -> None:
@@ -60,6 +82,11 @@ def test_anthropic_fixture_parse(tmp_path: Path) -> None:
     assert model.prices.cache_write.price == Decimal("3.75")
     assert model.prices.cache_write_long is not None
     assert model.prices.cache_write_long.price == 6
+
+    opus3 = next(model for model in provider.models if model.id == "claude-opus-3")
+    assert opus3.name == "Claude Opus 3"
+    assert "markdown" not in opus3.name.lower()
+    assert opus3.metadata["deprecated"] is True
 
 
 def test_zhipu_fixture_parse(tmp_path: Path) -> None:
@@ -126,8 +153,7 @@ def test_xiaomi_fixture_parse(tmp_path: Path) -> None:
     assert pro.prices.output is not None
     assert pro.prices.output.type == "tiered"
     assert pro.prices.output.tiers[1].price == 6
-    assert pro.prices.cache_write is not None
-    assert pro.prices.cache_write.price == 0
+    assert pro.prices.cache_write is None
     assert pro.metadata["domestic_pricing"]["currency"] == "CNY"
 
     flash = next(model for model in provider.models if model.id == "mimo-v2-flash")
@@ -141,5 +167,4 @@ def test_xiaomi_fixture_parse(tmp_path: Path) -> None:
     assert tts.prices.input is None
     assert tts.prices.output is None
     assert tts.prices.cache_read is None
-    assert tts.prices.cache_write is not None
-    assert tts.prices.cache_write.price == 0
+    assert tts.prices.cache_write is None

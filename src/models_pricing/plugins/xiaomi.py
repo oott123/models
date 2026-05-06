@@ -1,8 +1,6 @@
 from __future__ import annotations
 
 import re
-from decimal import Decimal
-
 from models_pricing.core.fetch import RawDocument
 from models_pricing.core.normalize import normalize_model_id, parse_amount
 from models_pricing.core.plugin import PluginContext
@@ -163,13 +161,7 @@ def _model_from_row(row: _ParsedRow, document: RawDocument, domestic_row: _Parse
         input=_price_from_tiers(row.input_tiers, document, "Input (Cache Miss)"),
         output=_price_from_tiers(row.output_tiers, document, "Output"),
         cache_read=_price_from_tiers(row.cache_read_tiers, document, "Input (Cache Hit)"),
-        cache_write=FlatPrice(
-            price=Decimal("0"),
-            source_url=document.url,
-            source_retrieved_at=document.retrieved_at,
-            source_effective_date=None,
-            source_text="Cache writing is currently free of charge for a limited time",
-        ),
+        cache_write=None,
         cache_write_long=None,
         implicit_cache_read=None,
     )
@@ -190,7 +182,6 @@ def _model_from_row(row: _ParsedRow, document: RawDocument, domestic_row: _Parse
                 "input": _tier_metadata(domestic_row.input_tiers),
                 "output": _tier_metadata(domestic_row.output_tiers),
                 "cache_read": _tier_metadata(domestic_row.cache_read_tiers),
-                "cache_write": 0,
             },
         }
 

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import re
+
 from models_pricing.core.fetch import RawDocument
 from models_pricing.core.normalize import normalize_model_id, normalize_price_per_1m_tokens, parse_amount
 from models_pricing.core.plugin import PluginContext
@@ -30,10 +32,11 @@ class Plugin:
         for table in extract_html_or_markdown_tables(document.content):
             for row in table:
                 normalized_row = {_normalize_header(key): value for key, value in row.items()}
-                model_name = normalized_row.get("model", "").strip()
-                if not model_name or "base input tokens" not in normalized_row:
+                source_model_name = normalized_row.get("model", "").strip()
+                if not source_model_name or "base input tokens" not in normalized_row:
                     continue
 
+                model_name = _clean_model_name(source_model_name)
                 model_id = normalize_model_id(model_name)
                 prices = PriceSet(
                     input=_price(normalized_row.get("base input tokens"), document, "Base Input Tokens"),
@@ -59,8 +62,9 @@ class Plugin:
                     currency="USD",
                     prices=prices,
                     metadata={
-                        "source_model_name": model_name,
+                        "source_model_name": source_model_name,
                         "source_columns": {key: value for key, value in normalized_row.items() if value},
+                        **({"deprecated": True} if _is_deprecated(source_model_name) else {}),
                     },
                 )
 
@@ -82,6 +86,16 @@ class Plugin:
 
 def _normalize_header(value: str) -> str:
     return " ".join(value.lower().replace("\xa0", " ").split())
+
+
+def _clean_model_name(value: str) -> str:
+    cleaned = re.sub(r"\s*\(\[deprecated\]\([^)]+\)\)", "", value)
+    cleaned = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", cleaned)
+    return " ".join(cleaned.split())
+
+
+def _is_deprecated(value: str) -> bool:
+    return "deprecated" in value.lower()
 
 
 def _price(value: str | None, document: RawDocument, label: str) -> FlatPrice | None:

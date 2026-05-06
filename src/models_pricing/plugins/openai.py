@@ -9,7 +9,7 @@ from bs4 import BeautifulSoup
 from models_pricing.core.fetch import RawDocument
 from models_pricing.core.normalize import normalize_model_id, normalize_price_per_1m_tokens, parse_amount
 from models_pricing.core.plugin import PluginContext
-from models_pricing.core.schema import FlatPrice, ModelPricing, PriceSet, PricingSource, ProviderPricing
+from models_pricing.core.schema import FlatPrice, ModelPricing, PriceSet, PriceTier, PricingSource, ProviderPricing, TieredPrice
 from models_pricing.plugins._table import extract_html_or_markdown_tables
 
 PRICING_URL = "https://developers.openai.com/api/docs/pricing.md"
@@ -103,10 +103,11 @@ def _parse_mdx_rows(document: RawDocument) -> list[ModelPricing]:
     for row in rows:
         if not isinstance(row, list) or len(row) < 4:
             continue
-        model_name = str(row[0])
-        input_price = _mdx_price(row[1], document, "Input")
-        cache_read = _mdx_price(row[2], document, "Cached input")
-        output_price = _mdx_price(row[3], document, "Output")
+        source_model_name = str(row[0])
+        model_name, max_input_tokens = _clean_mdx_model_name(source_model_name)
+        input_price = _mdx_price(row[1], document, "Input", max_input_tokens, long_context_multiplier=Decimal("2"))
+        cache_read = _mdx_price(row[2], document, "Cached input", max_input_tokens, long_context_multiplier=Decimal("2"))
+        output_price = _mdx_price(row[3], document, "Output", max_input_tokens, long_context_multiplier=Decimal("1.5"))
         if input_price is None and output_price is None and cache_read is None:
             continue
         models.append(
@@ -123,16 +124,57 @@ def _parse_mdx_rows(document: RawDocument) -> list[ModelPricing]:
                     cache_write_long=None,
                     implicit_cache_read=None,
                 ),
-                metadata={"source_model_name": model_name, "source_format": "mdx_rows"},
+                metadata={
+                    "source_model_name": source_model_name,
+                    "source_format": "mdx_rows",
+                    **({"max_input_tokens": max_input_tokens} if max_input_tokens is not None else {}),
+                },
             )
         )
     return models
 
 
-def _mdx_price(value: object, document: RawDocument, label: str) -> FlatPrice | None:
+def _clean_mdx_model_name(value: str) -> tuple[str, int | None]:
+    match = re.search(r"\s*\(<\s*(?P<limit>\d+)\s*K\s+context\s+length\)", value, flags=re.I)
+    if not match:
+        return value.strip(), None
+    max_input_tokens = int(match.group("limit")) * 1000 - 1
+    model_name = value[: match.start()] + value[match.end() :]
+    return model_name.strip(), max_input_tokens
+
+
+def _mdx_price(
+    value: object,
+    document: RawDocument,
+    label: str,
+    max_input_tokens: int | None = None,
+    long_context_multiplier: Decimal = Decimal("1"),
+) -> FlatPrice | TieredPrice | None:
     if value in (None, "", "-"):
         return None
     amount = Decimal(str(value))
+    if max_input_tokens is not None:
+        return TieredPrice(
+            source_url=document.url,
+            source_retrieved_at=document.retrieved_at,
+            source_effective_date=None,
+            source_text=(
+                f"{label}: ${amount} / 1M tokens for input context <{max_input_tokens + 1}; "
+                f"{long_context_multiplier}x long-context rate for input context >={max_input_tokens + 1}"
+            ),
+            tiers=[
+                PriceTier(
+                    min_input_tokens=0,
+                    max_input_tokens=max_input_tokens,
+                    price=amount,
+                ),
+                PriceTier(
+                    min_input_tokens=max_input_tokens + 1,
+                    max_input_tokens=None,
+                    price=amount * long_context_multiplier,
+                ),
+            ],
+        )
     return FlatPrice(
         price=amount,
         source_url=document.url,
