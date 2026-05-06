@@ -43,10 +43,11 @@ class Plugin:
         overseas_rows = _parse_pricing_table(tables[1], document, currency="USD")
         domestic_by_model = {row.model_id: row for row in domestic_rows}
 
-        models = [
-            _model_from_row(row, document, domestic_by_model.get(row.model_id))
-            for row in overseas_rows
-        ]
+        models = []
+        for row in overseas_rows:
+            model = _model_from_row(row, document, domestic_by_model.get(row.model_id))
+            if _has_token_pricing(model.prices):
+                models.append(model)
 
         return ProviderPricing(
             id=self.provider_id,
@@ -192,6 +193,20 @@ def _model_from_row(row: _ParsedRow, document: RawDocument, domestic_row: _Parse
         currency=row.currency,
         prices=prices,
         metadata=metadata,
+    )
+
+
+def _has_token_pricing(prices: PriceSet) -> bool:
+    return any(
+        price is not None
+        for price in (
+            prices.input,
+            prices.output,
+            prices.cache_read,
+            prices.cache_write,
+            prices.cache_write_long,
+            prices.implicit_cache_read,
+        )
     )
 
 

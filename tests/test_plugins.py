@@ -163,8 +163,8 @@ def test_xiaomi_fixture_parse(tmp_path: Path) -> None:
     assert flash.prices.output is not None
     assert flash.prices.output.price == Decimal("0.30")
 
-    tts = next(model for model in provider.models if model.id == "mimo-v2-5-tts")
-    assert tts.prices.input is None
-    assert tts.prices.output is None
-    assert tts.prices.cache_read is None
-    assert tts.prices.cache_write is None
+    model_ids = {model.id for model in provider.models}
+    assert "mimo-v2-5-tts" not in model_ids
+    assert "mimo-v2-5-tts-voiceclone" not in model_ids
+    assert "mimo-v2-5-tts-voicedesign" not in model_ids
+    assert "mimo-v2-tts" not in model_ids
