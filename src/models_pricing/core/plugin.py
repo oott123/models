@@ -59,9 +59,9 @@ class PluginExecutionResult:
 
 
 def builtin_plugins() -> list[PricingPlugin]:
-    from models_pricing.plugins import AnthropicPlugin, OpenAIPlugin
+    from models_pricing.plugins import AnthropicPlugin, OpenAIPlugin, ZhipuPlugin
 
-    return [OpenAIPlugin(), AnthropicPlugin()]
+    return [OpenAIPlugin(), AnthropicPlugin(), ZhipuPlugin()]
 
 
 def select_plugins(provider_ids: list[str] | None = None) -> list[PricingPlugin]:

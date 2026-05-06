@@ -16,7 +16,7 @@ def test_list_providers_json() -> None:
 
     assert result.exit_code == 0
     providers = json.loads(result.stdout)
-    assert [provider["id"] for provider in providers] == ["openai", "anthropic"]
+    assert [provider["id"] for provider in providers] == ["openai", "anthropic", "zhipu"]
 
 
 def test_export_decimal_prices_are_json_numbers() -> None:
