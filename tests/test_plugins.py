@@ -124,7 +124,20 @@ def test_zhipu_fixture_parse(tmp_path: Path) -> None:
     glm47 = next(model for model in provider.models if model.id == "glm-4-7")
     assert glm47.prices.input is not None
     assert glm47.prices.input.type == "tiered"
+    assert glm47.prices.input.basis == "input_output_tokens"
     assert [tier.price for tier in glm47.prices.input.tiers] == [2, 3, 4]
+    assert glm47.prices.input.tiers[0].min_input_tokens == 0
+    assert glm47.prices.input.tiers[0].max_input_tokens == 31999
+    assert glm47.prices.input.tiers[0].min_output_tokens == 0
+    assert glm47.prices.input.tiers[0].max_output_tokens == 199
+    assert glm47.prices.input.tiers[1].min_input_tokens == 0
+    assert glm47.prices.input.tiers[1].max_input_tokens == 31999
+    assert glm47.prices.input.tiers[1].min_output_tokens == 200
+    assert glm47.prices.input.tiers[1].max_output_tokens is None
+    assert glm47.prices.input.tiers[2].min_input_tokens == 32000
+    assert glm47.prices.input.tiers[2].max_input_tokens == 199999
+    assert glm47.prices.input.tiers[2].min_output_tokens is None
+    assert glm47.prices.input.tiers[2].max_output_tokens is None
 
 
 def test_xiaomi_fixture_parse(tmp_path: Path) -> None:

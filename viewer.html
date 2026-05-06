@@ -287,16 +287,27 @@
 
       .tier {
         display: grid;
-        grid-template-columns: minmax(92px, 1fr) auto;
+        grid-template-columns: minmax(128px, 1fr) auto;
         gap: 8px;
-        align-items: baseline;
+        align-items: start;
         color: var(--muted);
         font-size: 12px;
         line-height: 1.35;
       }
 
       .tier-range {
+        display: grid;
+        gap: 2px;
         overflow-wrap: anywhere;
+      }
+
+      .tier-bound {
+        display: block;
+      }
+
+      .tier-bound-label {
+        color: var(--text);
+        font-weight: 680;
       }
 
       .tier-amount {
@@ -546,16 +557,41 @@
         return numberFormatter.format(value);
       }
 
-      function formatTierRange(tier) {
-        const min = tier.min_input_tokens ?? 0;
-        const max = tier.max_input_tokens;
+      function formatTokenRange(min, max) {
+        min = min ?? 0;
         if (max === null || max === undefined) return `${formatTokenCount(min)}+`;
         if (min === max) return formatTokenCount(min);
         return `${formatTokenCount(min)}-${formatTokenCount(max)}`;
       }
 
+      function tierHasBound(tier, minKey, maxKey) {
+        return tier[minKey] !== null && tier[minKey] !== undefined
+          || tier[maxKey] !== null && tier[maxKey] !== undefined;
+      }
+
+      function formatTierRange(tier) {
+        const bounds = [];
+        if (tierHasBound(tier, "min_input_tokens", "max_input_tokens")) {
+          bounds.push(
+            `<span class="tier-bound"><span class="tier-bound-label">输入</span> ${escapeHtml(
+              formatTokenRange(tier.min_input_tokens, tier.max_input_tokens),
+            )}</span>`,
+          );
+        }
+        if (tierHasBound(tier, "min_output_tokens", "max_output_tokens")) {
+          bounds.push(
+            `<span class="tier-bound"><span class="tier-bound-label">输出</span> ${escapeHtml(
+              formatTokenRange(tier.min_output_tokens, tier.max_output_tokens),
+            )}</span>`,
+          );
+        }
+        return bounds.join("");
+      }
+
       function formatBasis(value) {
         if (value === "input_tokens") return "按输入 tokens";
+        if (value === "output_tokens") return "按输出 tokens";
+        if (value === "input_output_tokens") return "按输入/输出 tokens";
         return value ? `按 ${escapeHtml(value)}` : "阶梯";
       }
 
@@ -568,7 +604,7 @@
             .map(
               (tier) => `
                 <li class="tier">
-                  <span class="tier-range">${escapeHtml(formatTierRange(tier))}</span>
+                  <span class="tier-range">${formatTierRange(tier)}</span>
                   <span class="tier-amount">${escapeHtml(formatAmount(model, tier.price))}</span>
                 </li>`,
             )

@@ -61,8 +61,10 @@ class FlatPrice(SourceRef):
 
 
 class PriceTier(PricingBaseModel):
-    min_input_tokens: int = Field(ge=0)
+    min_input_tokens: int | None = Field(default=None, ge=0)
     max_input_tokens: int | None = None
+    min_output_tokens: int | None = Field(default=None, ge=0)
+    max_output_tokens: int | None = None
     price: Decimal
 
     @field_validator("price")
@@ -74,14 +76,22 @@ class PriceTier(PricingBaseModel):
 
     @model_validator(mode="after")
     def validate_bounds(self) -> PriceTier:
+        if self.min_input_tokens is None and self.min_output_tokens is None:
+            raise ValueError("tier must contain input or output token bounds")
+        if self.max_input_tokens is not None and self.min_input_tokens is None:
+            raise ValueError("max_input_tokens requires min_input_tokens")
         if self.max_input_tokens is not None and self.max_input_tokens < self.min_input_tokens:
             raise ValueError("max_input_tokens must be >= min_input_tokens")
+        if self.max_output_tokens is not None and self.min_output_tokens is None:
+            raise ValueError("max_output_tokens requires min_output_tokens")
+        if self.max_output_tokens is not None and self.max_output_tokens < self.min_output_tokens:
+            raise ValueError("max_output_tokens must be >= min_output_tokens")
         return self
 
 
 class TieredPrice(SourceRef):
     type: Literal["tiered"] = "tiered"
-    basis: Literal["input_tokens"] = "input_tokens"
+    basis: Literal["input_tokens", "output_tokens", "input_output_tokens"] = "input_tokens"
     tiers: list[PriceTier]
 
     @model_validator(mode="after")
@@ -89,14 +99,40 @@ class TieredPrice(SourceRef):
         if not self.tiers:
             raise ValueError("tiered price must contain at least one tier")
 
-        previous_max: int | None = None
         for index, tier in enumerate(self.tiers):
-            if index and previous_max is None:
-                raise ValueError("unbounded tier must be the last tier")
-            if index and tier.min_input_tokens <= previous_max:
-                raise ValueError("tiers must be ascending and non-overlapping")
-            previous_max = tier.max_input_tokens
+            if self.basis == "input_tokens" and tier.min_input_tokens is None:
+                raise ValueError("input token tiers require min_input_tokens")
+            if self.basis == "output_tokens" and tier.min_output_tokens is None:
+                raise ValueError("output token tiers require min_output_tokens")
+            for previous in self.tiers[:index]:
+                if _tiers_overlap(previous, tier):
+                    raise ValueError("tiers must be non-overlapping")
         return self
+
+
+def _ranges_overlap(
+    left_min: int | None,
+    left_max: int | None,
+    right_min: int | None,
+    right_max: int | None,
+) -> bool:
+    left_min = left_min or 0
+    right_min = right_min or 0
+    return (left_max is None or right_min <= left_max) and (right_max is None or left_min <= right_max)
+
+
+def _tiers_overlap(left: PriceTier, right: PriceTier) -> bool:
+    return _ranges_overlap(
+        left.min_input_tokens,
+        left.max_input_tokens,
+        right.min_input_tokens,
+        right.max_input_tokens,
+    ) and _ranges_overlap(
+        left.min_output_tokens,
+        left.max_output_tokens,
+        right.min_output_tokens,
+        right.max_output_tokens,
+    )
 
 
 Price = FlatPrice | TieredPrice

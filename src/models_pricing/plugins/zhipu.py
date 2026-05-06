@@ -147,26 +147,22 @@ def _price(
         price_text = values[0] if isinstance(values, list) and values else None
         if not isinstance(price_text, str) or not _is_supported_token_price(price_text):
             continue
-        min_tokens, max_tokens = _input_bounds(row.get("upDownText"))
-        if min_tokens is None:
-            min_tokens = index
-            max_tokens = index
+        input_min, input_max = _token_bounds(row.get("upDownText"), "输入")
+        output_min, output_max = _token_bounds(row.get("upDownText"), "输出")
         tiers.append(
             PriceTier(
-                min_input_tokens=min_tokens,
-                max_input_tokens=max_tokens,
+                min_input_tokens=input_min,
+                max_input_tokens=input_max,
+                min_output_tokens=output_min,
+                max_output_tokens=output_max,
                 price=_normalized_amount(price_text),
             )
         )
 
     if not tiers:
         return None
-    if _has_overlapping_tiers(tiers):
-        tiers = [
-            PriceTier(min_input_tokens=index, max_input_tokens=index, price=tier.price)
-            for index, tier in enumerate(tiers)
-        ]
-    if len(tiers) == 1 and tiers[0].min_input_tokens == 0 and tiers[0].max_input_tokens is None:
+    basis = _tier_basis(tiers)
+    if len(tiers) == 1 and _is_unbounded_input_tier(tiers[0]):
         return FlatPrice(
             price=tiers[0].price,
             source_url=document.url,
@@ -179,19 +175,28 @@ def _price(
         source_retrieved_at=document.retrieved_at,
         source_effective_date=None,
         source_text=f"{label}: flagship tiered pricing table",
+        basis=basis,
         tiers=tiers,
     )
 
 
-def _has_overlapping_tiers(tiers: list[PriceTier]) -> bool:
-    previous_max: int | None = None
-    for index, tier in enumerate(tiers):
-        if index and previous_max is None:
-            return True
-        if index and tier.min_input_tokens <= previous_max:
-            return True
-        previous_max = tier.max_input_tokens
-    return False
+def _tier_basis(tiers: list[PriceTier]) -> str:
+    has_input = any(tier.min_input_tokens is not None for tier in tiers)
+    has_output = any(tier.min_output_tokens is not None for tier in tiers)
+    if has_input and has_output:
+        return "input_output_tokens"
+    if has_output:
+        return "output_tokens"
+    return "input_tokens"
+
+
+def _is_unbounded_input_tier(tier: PriceTier) -> bool:
+    return (
+        tier.min_input_tokens == 0
+        and tier.max_input_tokens is None
+        and tier.min_output_tokens is None
+        and tier.max_output_tokens is None
+    )
 
 
 def _flat_price(value: str, document: RawDocument, label: str) -> FlatPrice | None:
@@ -207,21 +212,25 @@ def _flat_price(value: str, document: RawDocument, label: str) -> FlatPrice | No
     )
 
 
-def _input_bounds(value: object) -> tuple[int | None, int | None]:
+def _token_bounds(value: object, label: str) -> tuple[int | None, int | None]:
     texts = value if isinstance(value, list) else []
     for text in texts:
         if not isinstance(text, str):
             continue
-        match = re.search(r"输入长度\s*\[\s*(\d+(?:\.\d+)?)\s*,\s*(\d+(?:\.\d+)?)\s*\)", text)
+        match = re.search(
+            rf"{re.escape(label)}长度\s*\[\s*(\d+(?:\.\d+)?)\s*,\s*(\d+(?:\.\d+)?)\s*\)",
+            text,
+        )
         if match:
             return _k_tokens_to_tokens(match.group(1)), _k_tokens_to_tokens(match.group(2)) - 1
-        match = re.search(r"输入长度\s*\[\s*(\d+(?:\.\d+)?)\s*\+\s*\)", text)
+        match = re.search(rf"{re.escape(label)}长度\s*\[\s*(\d+(?:\.\d+)?)\s*\+\s*\)", text)
         if match:
             return _k_tokens_to_tokens(match.group(1)), None
-        match = re.fullmatch(r"(\d+(?:\.\d+)?)K", text.strip(), flags=re.I)
-        if match:
-            return 0, _k_tokens_to_tokens(match.group(1)) - 1
-    return 0, None
+        if label == "输入":
+            match = re.fullmatch(r"(\d+(?:\.\d+)?)K", text.strip(), flags=re.I)
+            if match:
+                return 0, _k_tokens_to_tokens(match.group(1)) - 1
+    return None, None
 
 
 def _string_field(content: str, key: str) -> str:
