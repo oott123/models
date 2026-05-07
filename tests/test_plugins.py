@@ -12,6 +12,7 @@ from models_pricing.plugins.minimax import Plugin as MinimaxPlugin
 from models_pricing.plugins.openai import Plugin as OpenAIPlugin
 from models_pricing.plugins.stepfun import Plugin as StepFunPlugin
 from models_pricing.plugins.xiaomi import Plugin as XiaomiPlugin
+from models_pricing.plugins.zenmux import Plugin as ZenMuxPlugin
 from models_pricing.plugins.zhipu import Plugin as ZhipuPlugin
 
 
@@ -315,3 +316,81 @@ def test_minimax_fixture_parse_text_models_only(tmp_path: Path) -> None:
     assert "speech-2-8-hd" not in model_ids
     assert "minimax-hailuo-2-3-fast" not in model_ids
     assert "music-2-6" not in model_ids
+
+
+def test_zenmux_fixture_parse_prefixes_and_tiers(tmp_path: Path) -> None:
+    content = Path("tests/fixtures/zenmux/listByFilter.json").read_text(encoding="utf-8")
+    document = RawDocument(
+        url="https://zenmux.ai/api/frontend/model/listByFilter",
+        content=content,
+        retrieved_at=datetime.now(UTC),
+        content_type="application/json",
+    )
+
+    provider = ZenMuxPlugin().parse([document], _context(tmp_path))
+
+    gpt51 = next(model for model in provider.models if model.id == "gpt-5-1")
+    assert gpt51.name == "gpt-5.1"
+    assert gpt51.currency == "USD"
+    assert gpt51.metadata["source_slug"] == "openai/gpt-5.1"
+    assert gpt51.prices.input is not None
+    assert gpt51.prices.input.type == "flat"
+    assert gpt51.prices.input.price == Decimal("1.25")
+    assert gpt51.prices.output is not None
+    assert gpt51.prices.output.price == 10
+    assert gpt51.prices.cache_read is not None
+    assert gpt51.prices.cache_read.price == Decimal("0.125")
+
+    step3 = next(model for model in provider.models if model.id == "step-3")
+    assert step3.name == "step-3"
+    assert step3.prices.input is not None
+    assert step3.prices.input.type == "tiered"
+    assert step3.prices.input.basis == "input_output_tokens"
+    assert [tier.price for tier in step3.prices.input.tiers] == [
+        Decimal("0.21"),
+        Decimal("0.21"),
+        Decimal("0.57"),
+    ]
+    assert step3.prices.input.tiers[0].min_input_tokens == 0
+    assert step3.prices.input.tiers[0].max_input_tokens == 3999
+    assert step3.prices.input.tiers[0].min_output_tokens == 0
+    assert step3.prices.input.tiers[0].max_output_tokens == 3999
+    assert step3.prices.input.tiers[1].min_output_tokens == 4000
+    assert step3.prices.input.tiers[1].max_output_tokens is None
+    assert step3.prices.input.tiers[2].min_input_tokens == 4000
+    assert step3.prices.output is not None
+    assert step3.prices.output.type == "tiered"
+    assert [tier.price for tier in step3.prices.output.tiers] == [
+        Decimal("0.57"),
+        Decimal("1.14"),
+        Decimal("1.42"),
+    ]
+
+    hunyuan = next(model for model in provider.models if model.id == "hunyuan-2-0-thinking")
+    assert hunyuan.name == "hunyuan-2.0-thinking"
+    assert hunyuan.prices.input is not None
+    assert hunyuan.prices.input.type == "tiered"
+    assert hunyuan.prices.input.basis == "input_tokens"
+    assert hunyuan.prices.input.tiers[0].max_input_tokens == 31999
+    assert hunyuan.prices.input.tiers[1].min_input_tokens == 32000
+    assert hunyuan.prices.input.tiers[1].max_input_tokens is None
+
+    qwen = next(model for model in provider.models if model.id == "qwen3-max")
+    assert qwen.prices.cache_read is not None
+    assert qwen.prices.cache_read.type == "tiered"
+    assert qwen.prices.implicit_cache_read is not None
+    assert qwen.prices.implicit_cache_read.type == "tiered"
+    assert qwen.prices.cache_read.tiers[0].price == Decimal("0.12")
+    assert qwen.prices.implicit_cache_read.tiers[0].price == Decimal("0.24")
+
+    doubao_code = next(model for model in provider.models if model.id == "doubao-seed-code")
+    assert doubao_code.prices.input is not None
+    assert doubao_code.prices.input.type == "tiered"
+    assert doubao_code.prices.input.tiers[0].max_input_tokens == 31999
+    assert doubao_code.prices.input.tiers[1].min_input_tokens == 32000
+
+    glm47 = next(model for model in provider.models if model.id == "glm-4-7")
+    assert glm47.prices.output is not None
+    assert glm47.prices.output.type == "tiered"
+    assert glm47.prices.output.tiers[0].max_output_tokens == 199
+    assert glm47.prices.output.tiers[1].min_output_tokens == 200

@@ -66,6 +66,7 @@ def builtin_plugins() -> list[PricingPlugin]:
         OpenAIPlugin,
         StepFunPlugin,
         XiaomiPlugin,
+        ZenMuxPlugin,
         ZhipuPlugin,
     )
 
@@ -77,6 +78,7 @@ def builtin_plugins() -> list[PricingPlugin]:
         XiaomiPlugin(),
         StepFunPlugin(),
         MinimaxPlugin(),
+        ZenMuxPlugin(),
     ]
 
 
