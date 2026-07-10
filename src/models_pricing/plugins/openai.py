@@ -105,10 +105,22 @@ def _parse_mdx_rows(document: RawDocument) -> list[ModelPricing]:
             continue
         source_model_name = str(row[0])
         model_name, max_input_tokens = _clean_mdx_model_name(source_model_name)
+        has_cache_write_column = len(row) >= 5
+        if has_cache_write_column and max_input_tokens is None:
+            max_input_tokens = 271_999
+        cache_write_value = row[3] if has_cache_write_column else None
+        output_value = row[4] if has_cache_write_column else row[3]
         input_price = _mdx_price(row[1], document, "Input", max_input_tokens, long_context_multiplier=Decimal("2"))
         cache_read = _mdx_price(row[2], document, "Cached input", max_input_tokens, long_context_multiplier=Decimal("2"))
-        output_price = _mdx_price(row[3], document, "Output", max_input_tokens, long_context_multiplier=Decimal("1.5"))
-        if input_price is None and output_price is None and cache_read is None:
+        cache_write = _mdx_price(
+            cache_write_value,
+            document,
+            "Cache writes",
+            max_input_tokens,
+            long_context_multiplier=Decimal("2"),
+        )
+        output_price = _mdx_price(output_value, document, "Output", max_input_tokens, long_context_multiplier=Decimal("1.5"))
+        if input_price is None and output_price is None and cache_read is None and cache_write is None:
             continue
         models.append(
             ModelPricing(
@@ -120,7 +132,7 @@ def _parse_mdx_rows(document: RawDocument) -> list[ModelPricing]:
                     input=input_price,
                     output=output_price,
                     cache_read=cache_read,
-                    cache_write=None,
+                    cache_write=cache_write,
                     cache_write_long=None,
                     implicit_cache_read=None,
                 ),

@@ -15,7 +15,7 @@ from models_pricing.core.schema import (
 )
 from models_pricing.plugins._table import extract_html_or_markdown_tables
 
-PRICING_URL = "https://platform.xiaomimimo.com/static/docs/pricing.md"
+PRICING_URL = "https://platform.xiaomimimo.com/docs/en-US/price/pay-as-you-go"
 
 
 class Plugin:
@@ -36,11 +36,18 @@ class Plugin:
     ) -> ProviderPricing:
         document = documents[0]
         tables = extract_html_or_markdown_tables(document.content)
-        if len(tables) < 2:
+        pricing_tables: list[list[_ParsedRow]] = []
+        for table in tables:
+            currency = "CNY" if not pricing_tables else "USD"
+            rows = _parse_pricing_table(table, document, currency=currency)
+            if rows:
+                pricing_tables.append(rows)
+            if len(pricing_tables) == 2:
+                break
+        if len(pricing_tables) < 2:
             raise ValueError("expected Xiaomi domestic and overseas pricing tables")
 
-        domestic_rows = _parse_pricing_table(tables[0], document, currency="CNY")
-        overseas_rows = _parse_pricing_table(tables[1], document, currency="USD")
+        domestic_rows, overseas_rows = pricing_tables
         overseas_by_model = {row.model_id: row for row in overseas_rows}
 
         models = []
@@ -90,21 +97,26 @@ def _parse_pricing_table(table: list[dict[str, str]], document: RawDocument, *, 
     rows: list[_ParsedRow] = []
     for raw_row in table:
         cells = list(raw_row.values())
-        if len(cells) < 7:
+        if len(cells) < 4:
             continue
         model_names = _extract_model_names(cells[0])
         if not model_names:
             continue
 
+        if len(cells) >= 7:
+            first_max = 256_000
+            second_range = _range_tiers(
+                cache_read=_price_tier(cells[4], 256_001, None),
+                input=_price_tier(cells[5], 256_001, None),
+                output=_price_tier(cells[6], 256_001, None),
+            )
+        else:
+            first_max = None
+            second_range = _range_tiers(cache_read=None, input=None, output=None)
         first_range = _range_tiers(
-            cache_read=_price_tier(cells[1], 0, 256_000),
-            input=_price_tier(cells[2], 0, 256_000),
-            output=_price_tier(cells[3], 0, 256_000),
-        )
-        second_range = _range_tiers(
-            cache_read=_price_tier(cells[4], 256_001, None),
-            input=_price_tier(cells[5], 256_001, None),
-            output=_price_tier(cells[6], 256_001, None),
+            cache_read=_price_tier(cells[1], 0, first_max),
+            input=_price_tier(cells[2], 0, first_max),
+            output=_price_tier(cells[3], 0, first_max),
         )
 
         for model_name in model_names:
@@ -120,9 +132,15 @@ def _parse_pricing_table(table: list[dict[str, str]], document: RawDocument, *, 
                         "input_cache_hit_0_256k": cells[1],
                         "input_cache_miss_0_256k": cells[2],
                         "output_0_256k": cells[3],
-                        "input_cache_hit_256k_1m": cells[4],
-                        "input_cache_miss_256k_1m": cells[5],
-                        "output_256k_1m": cells[6],
+                        **(
+                            {
+                                "input_cache_hit_256k_1m": cells[4],
+                                "input_cache_miss_256k_1m": cells[5],
+                                "output_256k_1m": cells[6],
+                            }
+                            if len(cells) >= 7
+                            else {}
+                        ),
                     },
                 )
             )
@@ -130,7 +148,10 @@ def _parse_pricing_table(table: list[dict[str, str]], document: RawDocument, *, 
 
 
 def _extract_model_names(value: str) -> list[str]:
-    return [match.strip() for match in re.findall(r"`([^`]+)`", value)]
+    quoted = [match.strip() for match in re.findall(r"`([^`]+)`", value)]
+    if quoted:
+        return quoted
+    return re.findall(r"\bmimo-[a-z0-9.-]+\b", value, flags=re.I)
 
 
 def _range_tiers(

@@ -67,6 +67,16 @@ def test_openai_fixture_parse(tmp_path: Path) -> None:
     assert gpt55pro.prices.output.type == "tiered"
     assert [tier.price for tier in gpt55pro.prices.output.tiers] == [Decimal("180"), Decimal("270.0")]
 
+    gpt56 = next(model for model in provider.models if model.id == "gpt-5-6-sol")
+    assert gpt56.prices.input is not None
+    assert [tier.price for tier in gpt56.prices.input.tiers] == [Decimal("5"), Decimal("10")]
+    assert gpt56.prices.cache_read is not None
+    assert [tier.price for tier in gpt56.prices.cache_read.tiers] == [Decimal("0.5"), Decimal("1.0")]
+    assert gpt56.prices.cache_write is not None
+    assert [tier.price for tier in gpt56.prices.cache_write.tiers] == [Decimal("6.25"), Decimal("12.50")]
+    assert gpt56.prices.output is not None
+    assert [tier.price for tier in gpt56.prices.output.tiers] == [Decimal("30"), Decimal("45.0")]
+
 
 def test_anthropic_fixture_parse(tmp_path: Path) -> None:
     html = Path("tests/fixtures/anthropic/pricing.html").read_text(encoding="utf-8")
@@ -151,7 +161,7 @@ def test_kimi_fixture_parse(tmp_path: Path) -> None:
             content=Path(f"tests/fixtures/kimi/{name}.md").read_text(encoding="utf-8"),
             retrieved_at=datetime.now(UTC),
         )
-        for name in ["chat-k26", "chat-k25", "chat-k2", "chat-v1"]
+        for name in ["chat-k27-code", "chat-k26", "chat-k25", "chat-v1"]
     ]
 
     provider = KimiPlugin().parse(documents, _context(tmp_path))
@@ -167,11 +177,13 @@ def test_kimi_fixture_parse(tmp_path: Path) -> None:
     assert k26.prices.output.price == 27
     assert k26.metadata["context_window_tokens"] == 262144
 
-    k2_turbo = next(model for model in provider.models if model.id == "kimi-k2-turbo-preview")
-    assert k2_turbo.prices.input is not None
-    assert k2_turbo.prices.input.price == 8
-    assert k2_turbo.prices.output is not None
-    assert k2_turbo.prices.output.price == 58
+    k27_highspeed = next(model for model in provider.models if model.id == "kimi-k2-7-code-highspeed")
+    assert k27_highspeed.prices.input is not None
+    assert k27_highspeed.prices.input.price == 13
+    assert k27_highspeed.prices.cache_read is not None
+    assert k27_highspeed.prices.cache_read.price == Decimal("2.60")
+    assert k27_highspeed.prices.output is not None
+    assert k27_highspeed.prices.output.price == 54
 
     v1_128k = next(model for model in provider.models if model.id == "moonshot-v1-128k")
     assert v1_128k.prices.input is not None
@@ -180,7 +192,7 @@ def test_kimi_fixture_parse(tmp_path: Path) -> None:
     assert v1_128k.prices.output is not None
     assert v1_128k.prices.output.price == 30
 
-    assert len(provider.models) == 13
+    assert len(provider.models) == 10
 
 
 def test_xiaomi_fixture_parse(tmp_path: Path) -> None:
@@ -226,6 +238,28 @@ def test_xiaomi_fixture_parse(tmp_path: Path) -> None:
     assert "mimo-v2-5-tts-voiceclone" not in model_ids
     assert "mimo-v2-5-tts-voicedesign" not in model_ids
     assert "mimo-v2-tts" not in model_ids
+
+
+def test_xiaomi_current_fixture_parse(tmp_path: Path) -> None:
+    content = Path("tests/fixtures/xiaomi/pricing-current.html").read_text(encoding="utf-8")
+    document = RawDocument(
+        url="https://platform.xiaomimimo.com/docs/en-US/price/pay-as-you-go",
+        content=content,
+        retrieved_at=datetime.now(UTC),
+    )
+
+    provider = XiaomiPlugin().parse([document], _context(tmp_path))
+
+    pro = next(model for model in provider.models if model.id == "mimo-v2-5-pro")
+    assert pro.prices.input is not None
+    assert pro.prices.input.type == "flat"
+    assert pro.prices.input.price == 3
+    assert pro.prices.cache_read is not None
+    assert pro.prices.cache_read.price == Decimal("0.025")
+    assert pro.prices.output is not None
+    assert pro.prices.output.price == 6
+    assert pro.metadata["overseas_pricing"]["prices_per_1m_tokens"]["input"][0]["price"] == Decimal("0.435")
+    assert {model.id for model in provider.models} == {"mimo-v2-5", "mimo-v2-5-pro"}
 
 
 def test_stepfun_fixture_parse(tmp_path: Path) -> None:

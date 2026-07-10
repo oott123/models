@@ -10,9 +10,9 @@ from models_pricing.core.plugin import PluginContext
 from models_pricing.core.schema import FlatPrice, ModelPricing, PriceSet, PricingSource, ProviderPricing
 
 PRICING_URLS = [
+    "https://platform.kimi.com/docs/pricing/chat-k27-code.md",
     "https://platform.kimi.com/docs/pricing/chat-k26.md",
     "https://platform.kimi.com/docs/pricing/chat-k25.md",
-    "https://platform.kimi.com/docs/pricing/chat-k2.md",
     "https://platform.kimi.com/docs/pricing/chat-v1.md",
 ]
 
