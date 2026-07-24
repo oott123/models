@@ -1,0 +1,81 @@
+{
+  "object": "list",
+  "data": [
+    {
+      "id": "alibaba/qwen-3-14b",
+      "object": "model",
+      "created": 1755815280,
+      "released": 1745798400,
+      "owned_by": "alibaba",
+      "name": "Qwen3-14B",
+      "description": "Qwen3 language model",
+      "context_window": 40960,
+      "max_tokens": 16384,
+      "type": "language",
+      "tags": ["reasoning", "tool-use"],
+      "pricing": {
+        "input": "0.00000012",
+        "output": "0.00000024"
+      }
+    },
+    {
+      "id": "anthropic/claude-sonnet-4",
+      "object": "model",
+      "created": 1755815280,
+      "released": 1747872000,
+      "owned_by": "anthropic",
+      "name": "Claude Sonnet 4",
+      "description": "Claude Sonnet 4 language model",
+      "context_window": 1000000,
+      "max_tokens": 64000,
+      "type": "language",
+      "tags": ["reasoning", "tool-use", "vision", "explicit-caching"],
+      "pricing": {
+        "input": "0.000003",
+        "input_tiers": [
+          {"cost": "0.000003", "min": 0, "max": 200001},
+          {"cost": "0.000006", "min": 200001}
+        ],
+        "output": "0.000015",
+        "output_tiers": [
+          {"cost": "0.000015", "min": 0, "max": 200001},
+          {"cost": "0.0000225", "min": 200001}
+        ],
+        "input_cache_read": "0.0000003",
+        "input_cache_read_tiers": [
+          {"cost": "0.0000003", "min": 0, "max": 200001},
+          {"cost": "0.0000006", "min": 200001}
+        ],
+        "input_cache_write": "0.00000375",
+        "input_cache_write_tiers": [
+          {"cost": "0.00000375", "min": 0, "max": 200001},
+          {"cost": "0.0000075", "min": 200001}
+        ],
+        "web_search": "10"
+      }
+    },
+    {
+      "id": "bfl/flux-kontext-pro",
+      "object": "model",
+      "owned_by": "bfl",
+      "name": "FLUX.1 Kontext Pro",
+      "type": "image",
+      "pricing": {"image": "0.04"}
+    },
+    {
+      "id": "xai/grok-tier-fallback",
+      "object": "model",
+      "owned_by": "xai",
+      "name": "Grok Tier Fallback",
+      "type": "language",
+      "pricing": {
+        "input": "0.00000125",
+        "output": "0.0000025",
+        "input_cache_read": "0.0000002",
+        "input_cache_read_tiers": [
+          {"cost": "0.0000004", "min": 200001}
+        ]
+      }
+    }
+  ]
+}

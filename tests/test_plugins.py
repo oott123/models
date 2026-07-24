@@ -11,6 +11,7 @@ from models_pricing.plugins.kimi import Plugin as KimiPlugin
 from models_pricing.plugins.minimax import Plugin as MinimaxPlugin
 from models_pricing.plugins.openai import Plugin as OpenAIPlugin
 from models_pricing.plugins.stepfun import Plugin as StepFunPlugin
+from models_pricing.plugins.vercel import Plugin as VercelPlugin
 from models_pricing.plugins.xiaomi import Plugin as XiaomiPlugin
 from models_pricing.plugins.zenmux import Plugin as ZenMuxPlugin
 from models_pricing.plugins.zhipu import Plugin as ZhipuPlugin
@@ -260,6 +261,50 @@ def test_xiaomi_current_fixture_parse(tmp_path: Path) -> None:
     assert pro.prices.output.price == 6
     assert pro.metadata["overseas_pricing"]["prices_per_1m_tokens"]["input"][0]["price"] == Decimal("0.435")
     assert {model.id for model in provider.models} == {"mimo-v2-5", "mimo-v2-5-pro"}
+
+
+def test_vercel_fixture_parse(tmp_path: Path) -> None:
+    content = Path("tests/fixtures/vercel/models.json").read_text(encoding="utf-8")
+    document = RawDocument(
+        url="https://ai-gateway.vercel.sh/v1/models",
+        content=content,
+        retrieved_at=datetime.now(UTC),
+        content_type="application/json",
+    )
+
+    provider = VercelPlugin().parse([document], _context(tmp_path))
+
+    claude = next(model for model in provider.models if model.id == "anthropic/claude-sonnet-4")
+    assert claude.name == "Claude Sonnet 4"
+    assert claude.prices.input is not None
+    assert claude.prices.input.type == "tiered"
+    assert claude.prices.input.basis == "input_tokens"
+    assert claude.prices.input.tiers[0].max_input_tokens == 200000
+    assert claude.prices.input.tiers[1].min_input_tokens == 200001
+    assert [tier.price for tier in claude.prices.input.tiers] == [Decimal("3"), Decimal("6")]
+    assert claude.prices.output is not None
+    assert claude.prices.output.type == "tiered"
+    assert claude.prices.output.basis == "input_tokens"
+    assert claude.prices.output.tiers[0].min_output_tokens is None
+    assert claude.prices.output.tiers[0].max_input_tokens == 200000
+    assert [tier.price for tier in claude.prices.output.tiers] == [Decimal("15"), Decimal("22.5")]
+    assert claude.prices.cache_read is not None
+    assert claude.prices.cache_write is not None
+
+    flat = next(model for model in provider.models if model.id == "alibaba/qwen-3-14b")
+    assert flat.prices.input is not None
+    assert flat.prices.input.type == "flat"
+    assert flat.prices.input.price == Decimal("0.12")
+    assert flat.prices.output is not None
+    assert flat.prices.output.price == Decimal("0.24")
+
+    fallback = next(model for model in provider.models if model.id == "xai/grok-tier-fallback")
+    assert fallback.prices.cache_read is not None
+    assert fallback.prices.cache_read.type == "tiered"
+    assert fallback.prices.cache_read.tiers[0].max_input_tokens == 200000
+    assert [tier.price for tier in fallback.prices.cache_read.tiers] == [Decimal("0.2"), Decimal("0.4")]
+
+    assert "bfl/flux-kontext-pro" not in {model.id for model in provider.models}
 
 
 def test_stepfun_fixture_parse(tmp_path: Path) -> None:

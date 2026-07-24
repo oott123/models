@@ -5,6 +5,7 @@ from models_pricing.plugins.kimi import Plugin as KimiPlugin
 from models_pricing.plugins.minimax import Plugin as MinimaxPlugin
 from models_pricing.plugins.openai import Plugin as OpenAIPlugin
 from models_pricing.plugins.stepfun import Plugin as StepFunPlugin
+from models_pricing.plugins.vercel import Plugin as VercelPlugin
 from models_pricing.plugins.xiaomi import Plugin as XiaomiPlugin
 from models_pricing.plugins.zenmux import Plugin as ZenMuxPlugin
 from models_pricing.plugins.zhipu import Plugin as ZhipuPlugin
@@ -15,6 +16,7 @@ __all__ = [
     "MinimaxPlugin",
     "OpenAIPlugin",
     "StepFunPlugin",
+    "VercelPlugin",
     "XiaomiPlugin",
     "ZenMuxPlugin",
     "ZhipuPlugin",

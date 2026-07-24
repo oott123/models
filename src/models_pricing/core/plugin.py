@@ -65,6 +65,7 @@ def builtin_plugins() -> list[PricingPlugin]:
         MinimaxPlugin,
         OpenAIPlugin,
         StepFunPlugin,
+        VercelPlugin,
         XiaomiPlugin,
         ZenMuxPlugin,
         ZhipuPlugin,
@@ -79,6 +80,7 @@ def builtin_plugins() -> list[PricingPlugin]:
         StepFunPlugin(),
         MinimaxPlugin(),
         ZenMuxPlugin(),
+        VercelPlugin(),
     ]
 
 
