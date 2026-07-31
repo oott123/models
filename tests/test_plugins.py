@@ -7,6 +7,7 @@ from pathlib import Path
 from models_pricing.core.fetch import FetchClient, RawDocument
 from models_pricing.core.plugin import PluginContext
 from models_pricing.plugins.anthropic import Plugin as AnthropicPlugin
+from models_pricing.plugins.deepseek import Plugin as DeepSeekPlugin
 from models_pricing.plugins.kimi import Plugin as KimiPlugin
 from models_pricing.plugins.minimax import Plugin as MinimaxPlugin
 from models_pricing.plugins.openai import Plugin as OpenAIPlugin
@@ -77,6 +78,65 @@ def test_openai_fixture_parse(tmp_path: Path) -> None:
     assert [tier.price for tier in gpt56.prices.cache_write.tiers] == [Decimal("6.25"), Decimal("12.50")]
     assert gpt56.prices.output is not None
     assert [tier.price for tier in gpt56.prices.output.tiers] == [Decimal("30"), Decimal("45.0")]
+
+    terra = next(model for model in provider.models if model.id == "gpt-5-6-terra")
+    assert terra.name == "gpt-5.6-terra"
+    assert terra.prices.input is not None
+    assert [tier.price for tier in terra.prices.input.tiers] == [Decimal("2.00"), Decimal("4.00")]
+    assert terra.prices.input.tiers[1].min_input_tokens == 272000
+    assert terra.prices.cache_read is not None
+    assert [tier.price for tier in terra.prices.cache_read.tiers] == [Decimal("0.20"), Decimal("0.40")]
+    assert terra.prices.cache_write is not None
+    assert [tier.price for tier in terra.prices.cache_write.tiers] == [Decimal("2.50"), Decimal("5.00")]
+    assert terra.prices.output is not None
+    assert [tier.price for tier in terra.prices.output.tiers] == [Decimal("12.00"), Decimal("18.00")]
+
+    luna = next(model for model in provider.models if model.id == "gpt-5-6-luna")
+    assert luna.prices.input is not None
+    assert [tier.price for tier in luna.prices.input.tiers] == [Decimal("0.20"), Decimal("0.40")]
+    assert luna.prices.cache_read is not None
+    assert [tier.price for tier in luna.prices.cache_read.tiers] == [Decimal("0.02"), Decimal("0.04")]
+    assert luna.prices.cache_write is not None
+    assert [tier.price for tier in luna.prices.cache_write.tiers] == [Decimal("0.25"), Decimal("0.50")]
+    assert luna.prices.output is not None
+    assert [tier.price for tier in luna.prices.output.tiers] == [Decimal("1.20"), Decimal("1.80")]
+
+
+def test_deepseek_fixture_parse(tmp_path: Path) -> None:
+    html = Path("tests/fixtures/deepseek/pricing.html").read_text(encoding="utf-8")
+    document = RawDocument(
+        url="https://api-docs.deepseek.com/zh-cn/quick_start/pricing",
+        content=html,
+        retrieved_at=datetime.now(UTC),
+    )
+
+    provider = DeepSeekPlugin().parse([document], _context(tmp_path))
+
+    assert provider.id == "deepseek"
+    assert len(provider.models) == 2
+
+    flash = next(model for model in provider.models if model.id == "deepseek-v4-flash")
+    assert flash.name == "deepseek-v4-flash"
+    assert flash.currency == "CNY"
+    assert flash.metadata["model_version"] == "DeepSeek-V4-Flash-0731"
+    assert flash.metadata["context_length"] == "1M"
+    assert flash.prices.input is not None
+    assert flash.prices.input.price == Decimal("1")
+    assert flash.prices.cache_read is not None
+    assert flash.prices.cache_read.price == Decimal("0.02")
+    assert flash.prices.output is not None
+    assert flash.prices.output.price == Decimal("2")
+    assert flash.prices.input.source_text == "Input: 1元 / 1M tokens"
+
+    pro = next(model for model in provider.models if model.id == "deepseek-v4-pro")
+    assert pro.currency == "CNY"
+    assert pro.metadata["model_version"] == "DeepSeek-V4-Pro"
+    assert pro.prices.input is not None
+    assert pro.prices.input.price == Decimal("3")
+    assert pro.prices.cache_read is not None
+    assert pro.prices.cache_read.price == Decimal("0.025")
+    assert pro.prices.output is not None
+    assert pro.prices.output.price == Decimal("6")
 
 
 def test_anthropic_fixture_parse(tmp_path: Path) -> None:

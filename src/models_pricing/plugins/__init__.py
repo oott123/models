@@ -1,6 +1,7 @@
 """Built-in pricing plugins."""
 
 from models_pricing.plugins.anthropic import Plugin as AnthropicPlugin
+from models_pricing.plugins.deepseek import Plugin as DeepSeekPlugin
 from models_pricing.plugins.kimi import Plugin as KimiPlugin
 from models_pricing.plugins.minimax import Plugin as MinimaxPlugin
 from models_pricing.plugins.openai import Plugin as OpenAIPlugin
@@ -12,6 +13,7 @@ from models_pricing.plugins.zhipu import Plugin as ZhipuPlugin
 
 __all__ = [
     "AnthropicPlugin",
+    "DeepSeekPlugin",
     "KimiPlugin",
     "MinimaxPlugin",
     "OpenAIPlugin",

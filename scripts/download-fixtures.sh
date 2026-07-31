@@ -11,6 +11,11 @@ curl -L --fail --compressed \
   -o "$ROOT_DIR/tests/fixtures/anthropic/pricing.html" \
   "https://platform.claude.com/docs/en/about-claude/pricing.md"
 
+mkdir -p "$ROOT_DIR/tests/fixtures/deepseek"
+curl -L --fail --compressed \
+  -o "$ROOT_DIR/tests/fixtures/deepseek/pricing.html" \
+  "https://api-docs.deepseek.com/zh-cn/quick_start/pricing"
+
 mkdir -p "$ROOT_DIR/tests/fixtures/vercel"
 curl -L --fail --compressed \
   -o "$ROOT_DIR/tests/fixtures/vercel/models.json" \
