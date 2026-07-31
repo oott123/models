@@ -17,7 +17,7 @@ from models_pricing.core.schema import (
 )
 
 PRICING_PAGE_URL = "https://bigmodel.cn/pricing"
-APP_SCRIPT_PATTERN = re.compile(r'src="(?P<src>/js/app\.[^"]+\.js)"')
+APP_SCRIPT_PATTERN = re.compile(r'src="(?P<src>[^"]*/js/app\.[^"]+\.js)"')
 
 
 class Plugin:
@@ -59,7 +59,12 @@ def _app_script_url(content: str) -> str:
     match = APP_SCRIPT_PATTERN.search(content)
     if not match:
         return "https://bigmodel.cn/js/app.js"
-    return "https://bigmodel.cn" + match.group("src")
+    src = match.group("src")
+    if src.startswith("//"):
+        return "https:" + src
+    if src.startswith("http"):
+        return src
+    return "https://bigmodel.cn" + src
 
 
 def _parse_flagship_models(document: RawDocument) -> list[ModelPricing]:
@@ -149,6 +154,11 @@ def _price(
             continue
         input_min, input_max = _token_bounds(row.get("upDownText"), "输入")
         output_min, output_max = _token_bounds(row.get("upDownText"), "输出")
+        if (input_min, input_max, output_min, output_max) == (None, None, None, None):
+            # Rows whose upDownText carries no 输入/输出 range (e.g. GLM-5.2's
+            # context-window marker) are flat prices; mark them as an
+            # unbounded input tier so single-tier models collapse to FlatPrice.
+            input_min = 0
         tiers.append(
             PriceTier(
                 min_input_tokens=input_min,

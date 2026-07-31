@@ -2,7 +2,7 @@
 > Fetch the complete documentation index at: https://platform.kimi.com/docs/llms.txt
 > Use this file to discover all available pages before exploring further.
 
-# 多模态模型 Kimi K2.6 定价
+# Kimi K2.6 模型定价
 
 export const DocTable = ({columns = [], rows = []}) => {
   return <div className="doc-table-wrap">
@@ -46,6 +46,10 @@ export const DocTable = ({columns = [], rows = []}) => {
 
 ## 模型说明
 
-* Kimi K2.6 是 Kimi 最新最智能的模型，具备更强更稳的长程代码编写能力，指令遵循和自我纠错能力显著提升，同时支持文本、图片与视频输入，思考与非思考模式，对话与 Agent 任务
+<Warning>
+  联网搜索（`web_search`）正在更新升级中，近期不建议使用该功能，当前文档已经过时，请关注后续内容更新。
+</Warning>
+
+* Kimi K2.6 是通用模型，具备稳定的长程代码编写、指令遵循和自我纠错能力，同时支持文本、图片与视频输入，思考与非思考模式，对话与 Agent 任务
 * 模型上下文长度 256k，支持长思考擅长深度推理
-* 支持自动上下文缓存功能，ToolCalls、JSON Mode、Partial Mode、联网搜索功能等能力
+* 支持自动上下文缓存功能，[ToolCalls](/docs/guide/use-kimi-api-to-complete-tool-calls)、[JSON Mode](/docs/guide/use-json-mode-feature-of-kimi-api)、[Partial Mode](/docs/guide/use-partial-mode-feature-of-kimi-api)、[联网搜索功能](/docs/guide/use-web-search)等能力

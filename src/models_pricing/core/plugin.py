@@ -61,12 +61,14 @@ class PluginExecutionResult:
 def builtin_plugins() -> list[PricingPlugin]:
     from models_pricing.plugins import (
         AnthropicPlugin,
+        CursorPlugin,
         DeepSeekPlugin,
         KimiPlugin,
         MinimaxPlugin,
         OpenAIPlugin,
         StepFunPlugin,
         VercelPlugin,
+        XAIPlugin,
         XiaomiPlugin,
         ZenMuxPlugin,
         ZhipuPlugin,
@@ -83,6 +85,8 @@ def builtin_plugins() -> list[PricingPlugin]:
         DeepSeekPlugin(),
         ZenMuxPlugin(),
         VercelPlugin(),
+        CursorPlugin(),
+        XAIPlugin(),
     ]
 
 

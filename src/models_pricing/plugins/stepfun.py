@@ -120,7 +120,8 @@ def _models_from_table(table: list[dict[str, str]], document: RawDocument) -> li
 
 
 def _model_name(value: str) -> str:
-    return re.sub(r"[（(]\s*推荐\s*[）)]", "", value).strip()
+    name = re.sub(r"[（(]\s*推荐\s*[）)]", "", value).strip()
+    return name.strip("`").strip()
 
 
 def _token_price(value: str) -> Decimal | None:

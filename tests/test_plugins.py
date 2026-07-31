@@ -7,12 +7,14 @@ from pathlib import Path
 from models_pricing.core.fetch import FetchClient, RawDocument
 from models_pricing.core.plugin import PluginContext
 from models_pricing.plugins.anthropic import Plugin as AnthropicPlugin
+from models_pricing.plugins.cursor import Plugin as CursorPlugin
 from models_pricing.plugins.deepseek import Plugin as DeepSeekPlugin
 from models_pricing.plugins.kimi import Plugin as KimiPlugin
 from models_pricing.plugins.minimax import Plugin as MinimaxPlugin
 from models_pricing.plugins.openai import Plugin as OpenAIPlugin
 from models_pricing.plugins.stepfun import Plugin as StepFunPlugin
 from models_pricing.plugins.vercel import Plugin as VercelPlugin
+from models_pricing.plugins.xai import Plugin as XAIPlugin
 from models_pricing.plugins.xiaomi import Plugin as XiaomiPlugin
 from models_pricing.plugins.zenmux import Plugin as ZenMuxPlugin
 from models_pricing.plugins.zhipu import Plugin as ZhipuPlugin
@@ -149,8 +151,8 @@ def test_anthropic_fixture_parse(tmp_path: Path) -> None:
 
     provider = AnthropicPlugin().parse([document], _context(tmp_path))
 
-    model = next(model for model in provider.models if model.id == "claude-sonnet-4")
-    assert model.id == "claude-sonnet-4"
+    model = next(model for model in provider.models if model.id == "claude-sonnet-4-5")
+    assert model.id == "claude-sonnet-4-5"
     assert model.prices.input is not None
     assert model.prices.input.price == 3
     assert model.prices.cache_write is not None
@@ -158,10 +160,10 @@ def test_anthropic_fixture_parse(tmp_path: Path) -> None:
     assert model.prices.cache_write_long is not None
     assert model.prices.cache_write_long.price == 6
 
-    opus3 = next(model for model in provider.models if model.id == "claude-opus-3")
-    assert opus3.name == "Claude Opus 3"
-    assert "markdown" not in opus3.name.lower()
-    assert opus3.metadata["deprecated"] is True
+    opus41 = next(model for model in provider.models if model.id == "claude-opus-4-1")
+    assert opus41.name == "Claude Opus 4.1"
+    assert "markdown" not in opus41.name.lower()
+    assert opus41.metadata["deprecated"] is True
 
 def test_anthropic_opus5_page_parse(tmp_path: Path) -> None:
     document = RawDocument(
@@ -230,6 +232,19 @@ def test_zhipu_fixture_parse(tmp_path: Path) -> None:
     assert glm47.prices.input.tiers[2].min_output_tokens is None
     assert glm47.prices.input.tiers[2].max_output_tokens is None
 
+    # GLM-5.2 rows carry no 输入/输出 range (only a context-window marker);
+    # they must collapse to flat prices instead of boundless tiers.
+    glm52 = next(model for model in provider.models if model.id == "glm-5-2")
+    assert glm52.prices.input is not None
+    assert glm52.prices.input.type == "flat"
+    assert glm52.prices.input.price == 8
+    assert glm52.prices.output is not None
+    assert glm52.prices.output.type == "flat"
+    assert glm52.prices.output.price == 28
+    assert glm52.prices.cache_read is not None
+    assert glm52.prices.cache_read.type == "flat"
+    assert glm52.prices.cache_read.price == 2
+
 
 def test_kimi_fixture_parse(tmp_path: Path) -> None:
     documents = [
@@ -238,10 +253,21 @@ def test_kimi_fixture_parse(tmp_path: Path) -> None:
             content=Path(f"tests/fixtures/kimi/{name}.md").read_text(encoding="utf-8"),
             retrieved_at=datetime.now(UTC),
         )
-        for name in ["chat-k27-code", "chat-k26", "chat-k25", "chat-v1"]
+        for name in ["chat-k3", "chat-k27-code", "chat-k26", "chat-k25", "chat-v1"]
     ]
 
     provider = KimiPlugin().parse(documents, _context(tmp_path))
+
+    k3 = next(model for model in provider.models if model.id == "kimi-k3")
+    assert k3.name == "kimi-k3"
+    assert k3.currency == "CNY"
+    assert k3.prices.input is not None
+    assert k3.prices.input.price == Decimal("20.00")
+    assert k3.prices.cache_read is not None
+    assert k3.prices.cache_read.price == Decimal("2.00")
+    assert k3.prices.output is not None
+    assert k3.prices.output.price == 100
+    assert k3.metadata["context_window_tokens"] == 1048576
 
     k26 = next(model for model in provider.models if model.id == "kimi-k2-6")
     assert k26.name == "kimi-k2.6"
@@ -269,7 +295,7 @@ def test_kimi_fixture_parse(tmp_path: Path) -> None:
     assert v1_128k.prices.output is not None
     assert v1_128k.prices.output.price == 30
 
-    assert len(provider.models) == 10
+    assert len(provider.models) == 11
 
 
 def test_xiaomi_fixture_parse(tmp_path: Path) -> None:
@@ -374,7 +400,7 @@ def test_vercel_fixture_parse(tmp_path: Path) -> None:
     assert flat.prices.output is not None
     assert flat.prices.output.price == Decimal("0.24")
 
-    fallback = next(model for model in provider.models if model.id == "xai/grok-tier-fallback")
+    fallback = next(model for model in provider.models if model.id == "xai/grok-4.20-non-reasoning-beta")
     assert fallback.prices.cache_read is not None
     assert fallback.prices.cache_read.type == "tiered"
     assert fallback.prices.cache_read.tiers[0].max_input_tokens == 200000
@@ -403,24 +429,13 @@ def test_stepfun_fixture_parse(tmp_path: Path) -> None:
     assert turbo_vision.prices.output is not None
     assert turbo_vision.prices.output.price == 8
 
-    step3 = next(model for model in provider.models if model.id == "step-3")
-    assert step3.prices.input is not None
-    assert step3.prices.input.type == "tiered"
-    assert step3.prices.input.basis == "input_output_tokens"
-    assert [tier.price for tier in step3.prices.input.tiers] == [Decimal("1.5"), Decimal("1.5"), Decimal("4")]
-    assert step3.prices.input.tiers[0].min_input_tokens == 0
-    assert step3.prices.input.tiers[0].max_input_tokens == 4000
-    assert step3.prices.input.tiers[0].min_output_tokens == 0
-    assert step3.prices.input.tiers[0].max_output_tokens == 4000
-    assert step3.prices.input.tiers[1].min_input_tokens == 0
-    assert step3.prices.input.tiers[1].max_input_tokens == 4000
-    assert step3.prices.input.tiers[1].min_output_tokens == 4001
-    assert step3.prices.input.tiers[1].max_output_tokens is None
-    assert step3.prices.input.tiers[2].min_input_tokens == 4001
-    assert step3.prices.input.tiers[2].max_input_tokens == 64000
-    assert step3.prices.output is not None
-    assert step3.prices.output.type == "tiered"
-    assert [tier.price for tier in step3.prices.output.tiers] == [4, 8, 10]
+    flash = next(model for model in provider.models if model.id == "step-3-5-flash")
+    assert flash.prices.input is not None
+    assert flash.prices.input.price == Decimal("0.7")
+    assert flash.prices.cache_read is not None
+    assert flash.prices.cache_read.price == Decimal("0.14")
+    assert flash.prices.output is not None
+    assert flash.prices.output.price == Decimal("2.1")
 
     audio = next(model for model in provider.models if model.id == "step-1o-audio")
     assert audio.prices.input is not None
@@ -458,16 +473,20 @@ def test_minimax_fixture_parse_text_models_only(tmp_path: Path) -> None:
     assert m27.prices.cache_write is not None
     assert m27.prices.cache_write.price == Decimal("2.625")
 
-    her = next(model for model in provider.models if model.id == "m2-her")
-    assert her.prices.input is not None
-    assert her.prices.input.price == Decimal("2.1")
-    assert her.prices.output is not None
-    assert her.prices.output.price == Decimal("8.4")
-    assert her.prices.cache_read is None
-    assert her.prices.cache_write is None
+    highspeed = next(model for model in provider.models if model.id == "minimax-m2-7-highspeed")
+    assert highspeed.prices.input is not None
+    assert highspeed.prices.input.price == Decimal("4.2")
+    assert highspeed.prices.output is not None
+    assert highspeed.prices.output.price == Decimal("16.8")
+    assert highspeed.prices.cache_read is not None
+    assert highspeed.prices.cache_read.price == Decimal("0.42")
+    assert highspeed.prices.cache_write is not None
+    assert highspeed.prices.cache_write.price == Decimal("2.625")
 
     model_ids = {model.id for model in provider.models}
     assert "minimax-m2-1" in model_ids
+    assert "minimax-m3" not in model_ids
+    assert "m2-her" not in model_ids
     assert "speech-2-8-hd" not in model_ids
     assert "minimax-hailuo-2-3-fast" not in model_ids
     assert "music-2-6" not in model_ids
@@ -496,39 +515,45 @@ def test_zenmux_fixture_parse_prefixes_and_tiers(tmp_path: Path) -> None:
     assert gpt51.prices.cache_read is not None
     assert gpt51.prices.cache_read.price == Decimal("0.125")
 
-    step3 = next(model for model in provider.models if model.id == "step-3")
-    assert step3.name == "step-3"
-    assert step3.prices.input is not None
-    assert step3.prices.input.type == "tiered"
-    assert step3.prices.input.basis == "input_output_tokens"
-    assert [tier.price for tier in step3.prices.input.tiers] == [
-        Decimal("0.21"),
-        Decimal("0.21"),
-        Decimal("0.57"),
+    glm45 = next(model for model in provider.models if model.id == "glm-4-5")
+    assert glm45.name == "glm-4.5"
+    assert glm45.prices.input is not None
+    assert glm45.prices.input.type == "tiered"
+    assert glm45.prices.input.basis == "input_output_tokens"
+    assert [tier.price for tier in glm45.prices.input.tiers] == [
+        Decimal("0.2911"),
+        Decimal("0.4367"),
+        Decimal("0.5823"),
     ]
-    assert step3.prices.input.tiers[0].min_input_tokens == 0
-    assert step3.prices.input.tiers[0].max_input_tokens == 3999
-    assert step3.prices.input.tiers[0].min_output_tokens == 0
-    assert step3.prices.input.tiers[0].max_output_tokens == 3999
-    assert step3.prices.input.tiers[1].min_output_tokens == 4000
-    assert step3.prices.input.tiers[1].max_output_tokens is None
-    assert step3.prices.input.tiers[2].min_input_tokens == 4000
-    assert step3.prices.output is not None
-    assert step3.prices.output.type == "tiered"
-    assert [tier.price for tier in step3.prices.output.tiers] == [
-        Decimal("0.57"),
-        Decimal("1.14"),
-        Decimal("1.42"),
+    assert glm45.prices.input.tiers[0].min_input_tokens == 0
+    assert glm45.prices.input.tiers[0].max_input_tokens == 31999
+    assert glm45.prices.input.tiers[0].min_output_tokens == 0
+    assert glm45.prices.input.tiers[0].max_output_tokens == 199
+    assert glm45.prices.input.tiers[1].min_output_tokens == 200
+    assert glm45.prices.input.tiers[1].max_output_tokens is None
+    assert glm45.prices.input.tiers[2].min_input_tokens == 32000
+    assert glm45.prices.output is not None
+    assert glm45.prices.output.type == "tiered"
+    assert [tier.price for tier in glm45.prices.output.tiers] == [
+        Decimal("1.1645"),
+        Decimal("2.038"),
+        Decimal("2.3291"),
     ]
 
-    hunyuan = next(model for model in provider.models if model.id == "hunyuan-2-0-thinking")
-    assert hunyuan.name == "hunyuan-2.0-thinking"
-    assert hunyuan.prices.input is not None
-    assert hunyuan.prices.input.type == "tiered"
-    assert hunyuan.prices.input.basis == "input_tokens"
-    assert hunyuan.prices.input.tiers[0].max_input_tokens == 31999
-    assert hunyuan.prices.input.tiers[1].min_input_tokens == 32000
-    assert hunyuan.prices.input.tiers[1].max_input_tokens is None
+    hy3 = next(model for model in provider.models if model.id == "hy3-preview")
+    assert hy3.name == "hy3-preview"
+    assert hy3.prices.input is not None
+    assert hy3.prices.input.type == "tiered"
+    assert hy3.prices.input.basis == "input_tokens"
+    assert [tier.price for tier in hy3.prices.input.tiers] == [
+        Decimal("0.172"),
+        Decimal("0.229"),
+        Decimal("0.286"),
+    ]
+    assert hy3.prices.input.tiers[0].max_input_tokens == 15999
+    assert hy3.prices.input.tiers[1].min_input_tokens == 16000
+    assert hy3.prices.input.tiers[2].min_input_tokens == 32000
+    assert hy3.prices.input.tiers[2].max_input_tokens is None
 
     qwen = next(model for model in provider.models if model.id == "qwen3-max")
     assert qwen.prices.cache_read is not None
@@ -549,3 +574,104 @@ def test_zenmux_fixture_parse_prefixes_and_tiers(tmp_path: Path) -> None:
     assert glm47.prices.output.type == "tiered"
     assert glm47.prices.output.tiers[0].max_output_tokens == 199
     assert glm47.prices.output.tiers[1].min_output_tokens == 200
+
+
+def test_cursor_fixture_parse(tmp_path: Path) -> None:
+    page = RawDocument(
+        url="https://cursor.com/docs/models-and-pricing",
+        content="<html><head></head><body>pricing</body></html>",
+        retrieved_at=datetime.now(UTC),
+    )
+    chunk = RawDocument(
+        url="https://cursor.com/docs-static/_next/static/chunks/models-chunk.js",
+        content=Path("tests/fixtures/cursor/models-chunk.js").read_text(encoding="utf-8"),
+        retrieved_at=datetime.now(UTC),
+    )
+
+    provider = CursorPlugin().parse([page, chunk], _context(tmp_path))
+
+    assert provider.id == "cursor"
+
+    composer = next(model for model in provider.models if model.id == "composer-2-5")
+    assert composer.name == "Composer 2.5"
+    assert composer.currency == "USD"
+    assert composer.metadata["source_provider"] == "Cursor"
+    assert composer.metadata["hidden"] is False
+    assert composer.metadata["context_window_tokens"] == 200000
+    assert composer.prices.input is not None
+    assert composer.prices.input.price == Decimal("0.5")
+    assert composer.prices.output is not None
+    assert composer.prices.output.price == Decimal("2.5")
+    assert composer.prices.cache_read is not None
+    assert composer.prices.cache_read.price == Decimal("0.2")
+    assert composer.prices.cache_write is None
+
+    grok = next(model for model in provider.models if model.id == "grok-4-5")
+    assert grok.prices.input.price == Decimal("2")
+    assert grok.prices.output.price == Decimal("6")
+    assert grok.prices.cache_read.price == Decimal("0.5")
+
+    grok_fast = next(model for model in provider.models if model.id == "grok-4-5-fast")
+    assert grok_fast.name == "Grok 4.5 (Fast)"
+    assert grok_fast.prices.input.price == Decimal("4")
+    assert grok_fast.prices.output.price == Decimal("18")
+    assert grok_fast.prices.cache_read.price == Decimal("1")
+
+    opus = next(model for model in provider.models if model.id == "claude-opus-4-8")
+    assert opus.metadata["hidden"] is True
+    assert opus.prices.input.price == Decimal("5")
+    assert opus.prices.cache_write.price == Decimal("6.25")
+    assert opus.prices.cache_read.price == Decimal("0.5")
+    assert opus.prices.output.price == Decimal("25")
+
+    opus_fast = next(model for model in provider.models if model.id == "claude-opus-4-8-fast")
+    assert opus_fast.name == "Claude Opus 4.8 (Fast Mode)"
+    assert opus_fast.prices.input.price == Decimal("10")
+    assert opus_fast.prices.output.price == Decimal("50")
+
+    # Sub-rows without token pricing (e.g. Thinking variants) are not exported.
+    assert "claude-opus-4-8-thinking" not in {model.id for model in provider.models}
+
+    auto_cost = next(model for model in provider.models if model.id == "auto-cost")
+    assert auto_cost.prices.input.price == Decimal("1.25")
+    assert auto_cost.prices.output.price == Decimal("6")
+
+
+def test_xai_fixture_parse(tmp_path: Path) -> None:
+    document = RawDocument(
+        url="https://docs.x.ai/developers/models.md",
+        content=Path("tests/fixtures/xai/models.md").read_text(encoding="utf-8"),
+        retrieved_at=datetime.now(UTC),
+    )
+
+    provider = XAIPlugin().parse([document], _context(tmp_path))
+
+    assert provider.id == "xai"
+    assert {model.id for model in provider.models} == {
+        "grok-4-5",
+        "grok-4-3",
+        "grok-4-20-0309-reasoning",
+        "grok-4-20-0309-non-reasoning",
+        "grok-build-0-1",
+        "grok-4-20-multi-agent-0309",
+    }
+
+    grok45 = next(model for model in provider.models if model.id == "grok-4-5")
+    assert grok45.name == "grok-4.5"
+    assert grok45.currency == "USD"
+    assert grok45.metadata["context_window_tokens"] == 500000
+    assert grok45.prices.input is not None
+    assert grok45.prices.input.type == "tiered"
+    assert [tier.price for tier in grok45.prices.input.tiers] == [Decimal("2.00"), Decimal("4.00")]
+    assert grok45.prices.input.tiers[0].min_input_tokens == 0
+    assert grok45.prices.input.tiers[0].max_input_tokens == 199999
+    assert grok45.prices.input.tiers[1].min_input_tokens == 200000
+    assert grok45.prices.input.tiers[1].max_input_tokens is None
+    assert grok45.prices.cache_read is not None
+    assert [tier.price for tier in grok45.prices.cache_read.tiers] == [Decimal("0.30"), Decimal("0.60")]
+    assert grok45.prices.output is not None
+    assert [tier.price for tier in grok45.prices.output.tiers] == [Decimal("6.00"), Decimal("12.00")]
+
+    grok_build = next(model for model in provider.models if model.id == "grok-build-0-1")
+    assert grok_build.metadata["context_window_tokens"] == 256000
+    assert [tier.price for tier in grok_build.prices.input.tiers] == [Decimal("1.00"), Decimal("2.00")]

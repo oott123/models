@@ -46,6 +46,10 @@ export const DocTable = ({columns = [], rows = []}) => {
 
 ## 模型说明
 
+<Warning>
+  联网搜索（`web_search`）正在更新升级中，近期不建议使用该功能，当前文档已经过时，请关注后续内容更新。
+</Warning>
+
 * Kimi K2.5 支持文本、图片与视频输入，思考与非思考模式，对话与 Agent 任务
 * 模型上下文长度 256k，支持长思考擅长深度推理
-* 支持自动上下文缓存功能，ToolCalls、JSON Mode、Partial Mode、联网搜索功能等能力
+* 支持自动上下文缓存功能，[ToolCalls](/docs/guide/use-kimi-api-to-complete-tool-calls)、[JSON Mode](/docs/guide/use-json-mode-feature-of-kimi-api)、[Partial Mode](/docs/guide/use-partial-mode-feature-of-kimi-api)、[联网搜索功能](/docs/guide/use-web-search)等能力
