@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+from bs4 import BeautifulSoup
 
 from models_pricing.core.fetch import RawDocument
 from models_pricing.core.normalize import normalize_model_id, normalize_price_per_1m_tokens, parse_amount
@@ -9,6 +10,7 @@ from models_pricing.core.schema import FlatPrice, ModelPricing, PriceSet, Pricin
 from models_pricing.plugins._table import extract_html_or_markdown_tables
 
 PRICING_URL = "https://platform.claude.com/docs/en/about-claude/pricing.md"
+OPUS_URL = "https://www.anthropic.com/claude/opus"
 
 
 class Plugin:
@@ -17,56 +19,64 @@ class Plugin:
     homepage = "https://www.anthropic.com"
     sources = [
         PricingSource(url=PRICING_URL, description="Anthropic Claude pricing documentation"),
+        PricingSource(url=OPUS_URL, description="Anthropic Claude Opus model page"),
     ]
 
     def fetch(self, context: PluginContext) -> list[RawDocument]:
-        return [context.fetch.get_text(PRICING_URL, cache_key="anthropic-pricing")]
+        return [
+            context.fetch.get_text(PRICING_URL, cache_key="anthropic-pricing"),
+            context.fetch.get_text(OPUS_URL, cache_key="anthropic-opus"),
+        ]
+
 
     def parse(
         self,
         documents: list[RawDocument],
         context: PluginContext,
     ) -> ProviderPricing:
-        document = documents[0]
         models: dict[str, ModelPricing] = {}
-        for table in extract_html_or_markdown_tables(document.content):
-            for row in table:
-                normalized_row = {_normalize_header(key): value for key, value in row.items()}
-                source_model_name = normalized_row.get("model", "").strip()
-                if not source_model_name or "base input tokens" not in normalized_row:
-                    continue
+        for document in documents:
+            for table in extract_html_or_markdown_tables(document.content):
+                for row in table:
+                    normalized_row = {_normalize_header(key): value for key, value in row.items()}
+                    source_model_name = normalized_row.get("model", "").strip()
+                    if not source_model_name or "base input tokens" not in normalized_row:
+                        continue
 
-                model_name = _clean_model_name(source_model_name)
-                model_id = normalize_model_id(model_name)
-                prices = PriceSet(
-                    input=_price(normalized_row.get("base input tokens"), document, "Base Input Tokens"),
-                    output=_price(normalized_row.get("output tokens"), document, "Output Tokens"),
-                    cache_read=_price(
-                        normalized_row.get("cache hits & refreshes")
-                        or normalized_row.get("cache hits")
-                        or normalized_row.get("cache read"),
-                        document,
-                        "Cache Hits & Refreshes",
-                    ),
-                    cache_write=_price(normalized_row.get("5m cache writes"), document, "5m Cache Writes"),
-                    cache_write_long=_price(normalized_row.get("1h cache writes"), document, "1h Cache Writes"),
-                    implicit_cache_read=None,
-                )
-                if prices.input is None and prices.output is None:
-                    continue
+                    model_name = _clean_model_name(source_model_name)
+                    model_id = normalize_model_id(model_name)
+                    prices = PriceSet(
+                        input=_price(normalized_row.get("base input tokens"), document, "Base Input Tokens"),
+                        output=_price(normalized_row.get("output tokens"), document, "Output Tokens"),
+                        cache_read=_price(
+                            normalized_row.get("cache hits & refreshes")
+                            or normalized_row.get("cache hits")
+                            or normalized_row.get("cache read"),
+                            document,
+                            "Cache Hits & Refreshes",
+                        ),
+                        cache_write=_price(normalized_row.get("5m cache writes"), document, "5m Cache Writes"),
+                        cache_write_long=_price(normalized_row.get("1h cache writes"), document, "1h Cache Writes"),
+                        implicit_cache_read=None,
+                    )
+                    if prices.input is None and prices.output is None:
+                        continue
 
-                models[model_id] = ModelPricing(
-                    id=model_id,
-                    name=model_name,
-                    aliases=[],
-                    currency="USD",
-                    prices=prices,
-                    metadata={
-                        "source_model_name": source_model_name,
-                        "source_columns": {key: value for key, value in normalized_row.items() if value},
-                        **({"deprecated": True} if _is_deprecated(source_model_name) else {}),
-                    },
-                )
+                    models[model_id] = ModelPricing(
+                        id=model_id,
+                        name=model_name,
+                        aliases=[],
+                        currency="USD",
+                        prices=prices,
+                        metadata={
+                            "source_model_name": source_model_name,
+                            "source_columns": {key: value for key, value in normalized_row.items() if value},
+                            **({"deprecated": True} if _is_deprecated(source_model_name) else {}),
+                        },
+                    )
+            _parse_opus_page(models, document)
+
+        document = documents[0]
 
         return ProviderPricing(
             id=self.provider_id,
@@ -96,6 +106,34 @@ def _clean_model_name(value: str) -> str:
 
 def _is_deprecated(value: str) -> bool:
     return "deprecated" in value.lower()
+
+
+def _parse_opus_page(models: dict[str, ModelPricing], document: RawDocument) -> None:
+    if "anthropic.com/claude/opus" not in document.url:
+        return
+    text = " ".join(BeautifulSoup(document.content, "html.parser").get_text(" ").split())
+    match = re.search(
+        r"Claude Opus 5.*?starts at \$(?P<input>\d+(?:\.\d+)?) per million input tokens and \$(?P<output>\d+(?:\.\d+)?) per million output tokens",
+        text,
+        flags=re.IGNORECASE,
+    )
+    if not match:
+        return
+    model_name = "Claude Opus 5"
+    model_id = normalize_model_id(model_name)
+    models[model_id] = ModelPricing(
+        id=model_id,
+        name=model_name,
+        aliases=[],
+        currency="USD",
+        prices=PriceSet(
+            input=_price(f"${match.group('input')} / MTok", document, "Base Input Tokens"),
+            output=_price(f"${match.group('output')} / MTok", document, "Output Tokens"),
+        ),
+        metadata={"source_model_name": model_name, "source_text": match.group(0)},
+    )
+
+
 
 
 def _price(value: str | None, document: RawDocument, label: str) -> FlatPrice | None:

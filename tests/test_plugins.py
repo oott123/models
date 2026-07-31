@@ -103,6 +103,22 @@ def test_anthropic_fixture_parse(tmp_path: Path) -> None:
     assert "markdown" not in opus3.name.lower()
     assert opus3.metadata["deprecated"] is True
 
+def test_anthropic_opus5_page_parse(tmp_path: Path) -> None:
+    document = RawDocument(
+        url="https://www.anthropic.com/claude/opus",
+        content=(
+            "<html><body>Claude Opus 5 is available. Pricing for Opus 5 starts at "
+            "$5 per million input tokens and $25 per million output tokens.</body></html>"
+        ),
+        retrieved_at=datetime.now(UTC),
+    )
+    provider = AnthropicPlugin().parse([document], _context(tmp_path))
+    model = next(model for model in provider.models if model.id == "claude-opus-5")
+    assert model.prices.input is not None
+    assert model.prices.input.price == Decimal("5")
+    assert model.prices.output is not None
+    assert model.prices.output.price == Decimal("25")
+
 
 def test_zhipu_fixture_parse(tmp_path: Path) -> None:
     content = Path("tests/fixtures/zhipu/app.js").read_text(encoding="utf-8")
