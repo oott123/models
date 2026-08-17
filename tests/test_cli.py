@@ -27,6 +27,7 @@ def test_list_providers_json() -> None:
         "siliconflow",
         "deepseek",
         "zenmux",
+        "orcarouter",
         "vercel",
         "cursor",
         "xai",

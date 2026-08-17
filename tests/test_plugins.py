@@ -19,6 +19,7 @@ from models_pricing.plugins.xai import Plugin as XAIPlugin
 from models_pricing.plugins.xiaomi import Plugin as XiaomiPlugin
 from models_pricing.plugins.zenmux import Plugin as ZenMuxPlugin
 from models_pricing.plugins.zhipu import Plugin as ZhipuPlugin
+from models_pricing.plugins.orcarouter import Plugin as OrcaRouterPlugin
 
 
 def _context(tmp_path: Path) -> PluginContext:
@@ -719,3 +720,74 @@ def test_xai_fixture_parse(tmp_path: Path) -> None:
     grok_build = next(model for model in provider.models if model.id == "grok-build-0-1")
     assert grok_build.metadata["context_window_tokens"] == 256000
     assert [tier.price for tier in grok_build.prices.input.tiers] == [Decimal("1.00"), Decimal("2.00")]
+
+
+def test_orcarouter_fixture_parse(tmp_path: Path) -> None:
+    content = Path("tests/fixtures/orcarouter/pricing.json").read_text(encoding="utf-8")
+    document = RawDocument(
+        url="https://api.orcarouter.ai/api/pricing",
+        content=content,
+        retrieved_at=datetime.now(UTC),
+        content_type="application/json",
+    )
+
+    provider = OrcaRouterPlugin().parse([document], _context(tmp_path))
+
+    gpt = next(model for model in provider.models if model.id == "openai-gpt-5-mini")
+    assert gpt.name == "OpenAI: GPT-5 Mini"
+    assert gpt.prices.input is not None
+    assert gpt.prices.input.price == Decimal("0.2")
+    assert gpt.prices.output is not None
+    assert gpt.prices.output.price == Decimal("1.6")
+    assert gpt.prices.cache_read is not None
+    assert gpt.prices.cache_read.price == Decimal("0.02")
+    assert gpt.metadata["context_length"] == 400000
+
+    haiku = next(model for model in provider.models if model.id == "anthropic-claude-haiku-4-5")
+    assert haiku.prices.input.price == Decimal("0.8")
+    assert haiku.prices.output.price == Decimal("4")
+    assert haiku.prices.cache_read is None
+
+    assert {model.id for model in provider.models} == {
+        "openai-gpt-5-mini",
+        "anthropic-claude-haiku-4-5",
+        "google-gemini-embedding-001",
+    }
+    assert provider.sources[0].retrieved_at == document.retrieved_at
+
+
+def test_orcarouter_tiered_detail_parse(tmp_path: Path) -> None:
+    pricing = Path("tests/fixtures/orcarouter/pricing.json").read_text(encoding="utf-8")
+    pricing = pricing.replace(
+        '"model_name": "openai/gpt-5-mini",',
+        '"model_name": "openai/gpt-5.6-luna",',
+    ).replace(
+        '"display_name": "OpenAI: GPT-5 Mini",',
+        '"display_name": "OpenAI: GPT-5.6 Luna",',
+    )
+    detail = Path("tests/fixtures/orcarouter/gpt-5.6-luna.json").read_text(encoding="utf-8")
+    retrieved_at = datetime.now(UTC)
+    documents = [
+        RawDocument(
+            url="https://api.orcarouter.ai/api/pricing",
+            content=pricing,
+            retrieved_at=retrieved_at,
+            content_type="application/json",
+        ),
+        RawDocument(
+            url="https://www.orcarouter.ai/api/public/models/openai/gpt-5.6-luna",
+            content=detail,
+            retrieved_at=retrieved_at,
+            content_type="application/json",
+        ),
+    ]
+
+    provider = OrcaRouterPlugin().parse(documents, _context(tmp_path))
+    model = next(model for model in provider.models if model.id == "openai-gpt-5-6-luna")
+    assert model.prices.input.type == "tiered"
+    assert [tier.price for tier in model.prices.input.tiers] == [Decimal("0.2"), Decimal("0.4")]
+    assert model.prices.input.tiers[0].max_input_tokens == 271999
+    assert model.prices.input.tiers[1].min_input_tokens == 272000
+    assert model.prices.output.type == "tiered"
+    assert model.prices.cache_read.type == "tiered"
+    assert model.prices.cache_write.type == "tiered"
