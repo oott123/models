@@ -6,6 +6,7 @@ from models_pricing.plugins.deepseek import Plugin as DeepSeekPlugin
 from models_pricing.plugins.kimi import Plugin as KimiPlugin
 from models_pricing.plugins.minimax import Plugin as MinimaxPlugin
 from models_pricing.plugins.openai import Plugin as OpenAIPlugin
+from models_pricing.plugins.siliconflow import Plugin as SiliconFlowPlugin
 from models_pricing.plugins.stepfun import Plugin as StepFunPlugin
 from models_pricing.plugins.vercel import Plugin as VercelPlugin
 from models_pricing.plugins.xai import Plugin as XAIPlugin
@@ -20,6 +21,7 @@ __all__ = [
     "KimiPlugin",
     "MinimaxPlugin",
     "OpenAIPlugin",
+    "SiliconFlowPlugin",
     "StepFunPlugin",
     "VercelPlugin",
     "XAIPlugin",

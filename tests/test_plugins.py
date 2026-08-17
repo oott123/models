@@ -12,6 +12,7 @@ from models_pricing.plugins.deepseek import Plugin as DeepSeekPlugin
 from models_pricing.plugins.kimi import Plugin as KimiPlugin
 from models_pricing.plugins.minimax import Plugin as MinimaxPlugin
 from models_pricing.plugins.openai import Plugin as OpenAIPlugin
+from models_pricing.plugins.siliconflow import Plugin as SiliconFlowPlugin
 from models_pricing.plugins.stepfun import Plugin as StepFunPlugin
 from models_pricing.plugins.vercel import Plugin as VercelPlugin
 from models_pricing.plugins.xai import Plugin as XAIPlugin
@@ -449,6 +450,49 @@ def test_stepfun_fixture_parse(tmp_path: Path) -> None:
     assert "step-audio-r1-1" not in model_ids
     assert "step-tts-2" not in model_ids
     assert "step-1x-medium" not in model_ids
+
+
+def test_siliconflow_fixture_parse(tmp_path: Path) -> None:
+    content = Path("tests/fixtures/siliconflow/pricing.html").read_text(encoding="utf-8")
+    document = RawDocument(
+        url="https://siliconflow.cn/pricing",
+        content=content,
+        retrieved_at=datetime.now(UTC),
+    )
+
+    provider = SiliconFlowPlugin().parse([document], _context(tmp_path))
+
+    # Flat model with free cache.
+    glm52 = next(model for model in provider.models if model.name == "zai-org/GLM-5.2")
+    assert glm52.id == "zai-org-glm-5-2"
+    assert glm52.currency == "CNY"
+    assert glm52.prices.input is not None
+    assert glm52.prices.input.type == "flat"
+    assert glm52.prices.input.price == Decimal("4")
+    assert glm52.prices.output is not None
+    assert glm52.prices.output.price == Decimal("14")
+    assert glm52.prices.cache_read is not None
+    assert glm52.prices.cache_read.price == 0
+
+    # Token-range tiered model.
+    glm51 = next(model for model in provider.models if model.name == "Pro/zai-org/GLM-5.1")
+    assert glm51.prices.input is not None
+    assert glm51.prices.input.type == "tiered"
+    assert [tier.min_input_tokens for tier in glm51.prices.input.tiers] == [0, 32000]
+    assert [tier.price for tier in glm51.prices.input.tiers] == [Decimal("6"), Decimal("8")]
+    assert [tier.price for tier in glm51.prices.cache_read.tiers] == [
+        Decimal("1.30"),
+        Decimal("2"),
+    ]
+
+    # Model with no cache price (dash) leaves cache_read unset.
+    glm45v = next(model for model in provider.models if model.name == "zai-org/GLM-4.5V")
+    assert glm45v.prices.cache_read is None
+
+    # Time-of-day (peak/off-peak) priced models cannot be token-tiered and are skipped.
+    model_names = {model.name for model in provider.models}
+    assert "tencent/Hunyuan-A13B-Instruct" not in model_names
+    assert "tencent/Hunyuan-MT-7B" in model_names
 
 
 def test_minimax_fixture_parse_text_models_only(tmp_path: Path) -> None:
