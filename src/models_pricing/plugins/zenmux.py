@@ -19,6 +19,8 @@ from models_pricing.core.schema import (
 
 PRICING_URL = "https://zenmux.ai/api/frontend/model/listByFilter"
 _UNBOUNDED_K_TOKENS = 1000000
+_TOKEN_COMPONENT_CODES = {"promptKToken", "kTokens", "completionKToken"}
+_NON_PRICING_COMPONENT_CODES = {"chargeUnit", "cacheType"}
 
 _PRICE_KIND_BY_FEE_CODE = {
     "prompt": "input",
@@ -195,7 +197,9 @@ def _price_from_fee_item(item: dict[str, Any], document: RawDocument) -> FlatPri
     token_records = [
         record
         for record in records
-        if isinstance(record, dict) and _record_charge_unit(record) == "millionTokens"
+        if isinstance(record, dict)
+        and _record_charge_unit(record) == "millionTokens"
+        and _record_uses_supported_dimensions(record)
     ]
     if not token_records:
         return None
@@ -265,6 +269,12 @@ def _record_charge_unit(record: dict[str, Any]) -> str | None:
         if component.get("code") == "chargeUnit":
             return str(component.get("value") or "")
     return None
+
+def _record_uses_supported_dimensions(record: dict[str, Any]) -> bool:
+    return all(
+        component.get("code") in _TOKEN_COMPONENT_CODES | _NON_PRICING_COMPONENT_CODES
+        for component in _components(record)
+    )
 
 
 def _tier_from_record(record: dict[str, Any]) -> PriceTier | None:

@@ -621,6 +621,34 @@ def test_zenmux_fixture_parse_prefixes_and_tiers(tmp_path: Path) -> None:
     assert glm47.prices.output.tiers[1].min_output_tokens == 200
 
 
+def test_zenmux_ignores_unsupported_pricing_dimensions(tmp_path: Path) -> None:
+    content = (
+        '{"success":true,"data":[{"slug":"deepseek/test-model",'
+        '"name":"DeepSeek: Test Model","variable_pricings":['
+        '{"feeItemCode":"prompt","feeRecords":[{"components":['
+        '{"code":"chargeUnit","value":"millionTokens"},'
+        '{"code":"promptKToken","value":"{\\"lowerLimit\\":0,\\"upperLimit\\":1000000}"}'
+        '],"feeRate":1.0}]},'
+        '{"feeItemCode":"completion","feeRecords":[{"components":['
+        '{"code":"chargeUnit","value":"millionTokens"},'
+        '{"code":"bizMinute","value":"{\\"lowerLimit\\":0,\\"upperLimit\\":60}"}'
+        '],"feeRate":2.0}]}]}]}'
+    )
+    document = RawDocument(
+        url="https://zenmux.ai/api/frontend/model/listByFilter",
+        content=content,
+        retrieved_at=datetime.now(UTC),
+        content_type="application/json",
+    )
+
+    provider = ZenMuxPlugin().parse([document], _context(tmp_path))
+
+    assert [model.id for model in provider.models] == ["test-model"]
+    model = provider.models[0]
+    assert model.prices.input is not None
+    assert model.prices.output is None
+
+
 def test_cursor_fixture_parse(tmp_path: Path) -> None:
     page = RawDocument(
         url="https://cursor.com/docs/models-and-pricing",
