@@ -121,6 +121,11 @@ def _parse_opus_page(models: dict[str, ModelPricing], document: RawDocument) -> 
         return
     model_name = "Claude Opus 5"
     model_id = normalize_model_id(model_name)
+    if model_id in models:
+        # The pricing.md table already carries the full price set (input,
+        # output, and cache tiers); the Opus landing page only states the
+        # base input/output rates, so it must not overwrite richer data.
+        return
     models[model_id] = ModelPricing(
         id=model_id,
         name=model_name,

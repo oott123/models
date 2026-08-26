@@ -167,6 +167,18 @@ def test_anthropic_fixture_parse(tmp_path: Path) -> None:
     assert "markdown" not in opus41.name.lower()
     assert opus41.metadata["deprecated"] is True
 
+    opus5 = next(model for model in provider.models if model.id == "claude-opus-5")
+    assert opus5.prices.input is not None
+    assert opus5.prices.input.price == Decimal("5")
+    assert opus5.prices.output is not None
+    assert opus5.prices.output.price == Decimal("25")
+    assert opus5.prices.cache_read is not None
+    assert opus5.prices.cache_read.price == Decimal("0.5")
+    assert opus5.prices.cache_write is not None
+    assert opus5.prices.cache_write.price == Decimal("6.25")
+    assert opus5.prices.cache_write_long is not None
+    assert opus5.prices.cache_write_long.price == Decimal("10")
+
 def test_anthropic_opus5_page_parse(tmp_path: Path) -> None:
     document = RawDocument(
         url="https://www.anthropic.com/claude/opus",
@@ -182,6 +194,32 @@ def test_anthropic_opus5_page_parse(tmp_path: Path) -> None:
     assert model.prices.input.price == Decimal("5")
     assert model.prices.output is not None
     assert model.prices.output.price == Decimal("25")
+
+
+def test_anthropic_fetch_pair_keeps_cache_pricing(tmp_path: Path) -> None:
+    html = Path("tests/fixtures/anthropic/pricing.html").read_text(encoding="utf-8")
+    pricing_doc = RawDocument(
+        url="https://platform.claude.com/docs/en/about-claude/pricing.md",
+        content=html,
+        retrieved_at=datetime.now(UTC),
+    )
+    opus_doc = RawDocument(
+        url="https://www.anthropic.com/claude/opus",
+        content=(
+            "<html><body>Claude Opus 5 is available. Pricing for Opus 5 starts at "
+            "$5 per million input tokens and $25 per million output tokens.</body></html>"
+        ),
+        retrieved_at=datetime.now(UTC),
+    )
+    provider = AnthropicPlugin().parse([pricing_doc, opus_doc], _context(tmp_path))
+    model = next(model for model in provider.models if model.id == "claude-opus-5")
+    assert model.prices.cache_read is not None
+    assert model.prices.cache_read.price == Decimal("0.5")
+    assert model.prices.cache_write is not None
+    assert model.prices.cache_write.price == Decimal("6.25")
+    assert model.prices.cache_write_long is not None
+    assert model.prices.cache_write_long.price == Decimal("10")
+    assert model.prices.input.source_url.startswith("https://platform.claude.com")
 
 
 def test_zhipu_fixture_parse(tmp_path: Path) -> None:
@@ -584,6 +622,17 @@ def test_zenmux_fixture_parse_prefixes_and_tiers(tmp_path: Path) -> None:
         Decimal("2.038"),
         Decimal("2.3291"),
     ]
+
+    opus5 = next(model for model in provider.models if model.id == "claude-opus-5")
+    assert opus5.prices.input.price == Decimal("5")
+    assert opus5.prices.output.price == Decimal("25")
+    assert opus5.prices.cache_read.price == Decimal("0.5")
+    assert opus5.prices.cache_write.price == Decimal("6.25")
+    assert opus5.prices.cache_write_long.price == Decimal("10")
+
+    sonnet5 = next(model for model in provider.models if model.id == "claude-sonnet-5")
+    assert sonnet5.prices.cache_write.price == Decimal("2.5")
+    assert sonnet5.prices.cache_write_long.price == Decimal("4")
 
     hy3 = next(model for model in provider.models if model.id == "hy3-preview")
     assert hy3.name == "hy3-preview"

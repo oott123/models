@@ -27,10 +27,11 @@ _PRICE_KIND_BY_FEE_CODE = {
     "completion": "output",
     "input_cache_read": "cache_read",
     "input_cache_write": "cache_write",
-    "input_cache_write_1_h": "cache_write",
     "input_cache_write_5_m": "cache_write",
-    "input_cache_write_1h": "cache_write",
+    "input_cache_write_5_min": "cache_write",
     "input_cache_write_5m": "cache_write",
+    "input_cache_write_1_h": "cache_write_long",
+    "input_cache_write_1h": "cache_write_long",
 }
 
 
@@ -137,7 +138,7 @@ def _model_from_row(row: dict[str, Any], document: RawDocument) -> ModelPricing 
             output=prices_by_kind.get("output"),
             cache_read=prices_by_kind.get("cache_read"),
             cache_write=prices_by_kind.get("cache_write"),
-            cache_write_long=None,
+            cache_write_long=prices_by_kind.get("cache_write_long"),
             implicit_cache_read=prices_by_kind.get("implicit_cache_read"),
         ),
         metadata={
