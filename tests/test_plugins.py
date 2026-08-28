@@ -285,6 +285,20 @@ def test_zhipu_fixture_parse(tmp_path: Path) -> None:
     assert glm52.prices.cache_read.type == "flat"
     assert glm52.prices.cache_read.price == 2
 
+    # GLM-5.3-Flash price cells carry two values under a "5折限时两周" badge:
+    # [promotional, list]. The list (原价) price must win.
+    flash = next(model for model in provider.models if model.id == "glm-5-3-flash")
+    assert flash.name == "GLM-5.3-Flash"
+    assert flash.prices.input is not None
+    assert flash.prices.input.type == "flat"
+    assert flash.prices.input.price == Decimal("0.8")
+    assert flash.prices.output is not None
+    assert flash.prices.output.type == "flat"
+    assert flash.prices.output.price == Decimal("2.8")
+    assert flash.prices.cache_read is not None
+    assert flash.prices.cache_read.type == "flat"
+    assert flash.prices.cache_read.price == Decimal("0.23")
+
 
 def test_kimi_fixture_parse(tmp_path: Path) -> None:
     documents = [

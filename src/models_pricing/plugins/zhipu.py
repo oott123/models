@@ -74,7 +74,13 @@ def _parse_flagship_models(document: RawDocument) -> list[ModelPricing]:
 
     models: list[ModelPricing] = []
     for section in re.finditer(
-        r'modelName:"(?P<category>[^"]+)".*?modelList:\[(?P<rows>.*?)\](?=},{modelName:|\]\}\})',
+        # modelList is followed by the section's closing "}" and then either
+        # ",{modelName:" (another section) or the end of the block's model
+        # array (whose closing "]" is consumed by the outer block pattern), so
+        # the lookahead must accept both shapes. Value arrays inside a row are
+        # never followed by "}", so only the modelList closer can be "}$" or
+        # "},{modelName:".
+        r'modelName:"(?P<category>[^"]+)".*?modelList:\[(?P<rows>.*?)\](?=},{modelName:|\}$)',
         block_match.group("sections"),
         flags=re.S,
     ):
@@ -149,7 +155,11 @@ def _price(
     tiers: list[PriceTier] = []
     for index, row in enumerate(rows):
         values = row.get(price_key)
-        price_text = values[0] if isinstance(values, list) and values else None
+        # Price cells may carry two values (e.g. ["0.4元","0.8元"] under a
+        # "5折限时两周" badge): the first is the promotional price, the last
+        # the list price, which the page renders struck-through. Report the
+        # list price.
+        price_text = values[-1] if isinstance(values, list) and values else None
         if not isinstance(price_text, str) or not _is_supported_token_price(price_text):
             continue
         input_min, input_max = _token_bounds(row.get("upDownText"), "输入")
