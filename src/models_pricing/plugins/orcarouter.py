@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from decimal import Decimal
 from typing import Any
-from urllib.parse import quote
+from urllib.parse import quote, unquote
 
 from models_pricing.core.fetch import FetchError, RawDocument
 from models_pricing.core.normalize import normalize_model_id
@@ -19,6 +19,11 @@ from models_pricing.core.schema import (
 
 PRICING_URL = "https://api.orcarouter.ai/api/pricing"
 DETAIL_URL_PREFIX = "https://www.orcarouter.ai/api/public/models"
+# Per-model detail documents carry the authoritative tiered prices, but the
+# endpoint regularly takes 20-40s to answer. The default 20s client timeout
+# would drop them and silently fall back to ratio-derived flat prices, which
+# disagree with the detail figures, so allow a wider window.
+_DETAIL_TIMEOUT_SECONDS = 60.0
 _BASE_PRICE_PER_1M = Decimal("2")
 _DEFAULT_GROUP = "default"
 
@@ -47,6 +52,7 @@ class Plugin:
                     context.fetch.get_json(
                         _detail_url(model_name),
                         cache_key=f"orcarouter-model-{normalize_model_id(model_name)}",
+                        timeout=_DETAIL_TIMEOUT_SECONDS,
                     )
                 )
             except FetchError:
@@ -64,13 +70,7 @@ class Plugin:
         payload = document.json()
         rows = payload.get("data", []) if isinstance(payload, dict) else []
         group_ratio = _group_ratio(payload)
-        detail_documents = {
-            str(detail_data.get("model_name") or "").strip(): detail
-            for detail in documents[1:]
-            if isinstance((payload_data := detail.json()), dict)
-            and isinstance((detail_data := payload_data.get("data")), dict)
-            if str(detail_data.get("model_name") or "").strip()
-        }
+        detail_documents = _detail_documents(documents[1:])
         models = [
             model
             for row in rows
@@ -181,6 +181,27 @@ def _model_from_row(
         prices=prices,
         metadata=metadata,
     )
+
+
+def _detail_documents(documents: list[RawDocument]) -> dict[str, RawDocument]:
+    # The detail endpoint canonicalises slugs: requesting
+    # ".../models/gpt-5.6-luna" answers with a payload whose own model_name is
+    # "openai/gpt-5.6-luna". Keying by the payload name would collapse such
+    # rows onto one document and silently leave the other on ratio-derived
+    # prices, so the requested URL decides the owner instead.
+    details: dict[str, RawDocument] = {}
+    for document in documents:
+        name = _detail_model_name(document.url)
+        if name:
+            details[name] = document
+    return details
+
+
+def _detail_model_name(url: str) -> str | None:
+    prefix = f"{DETAIL_URL_PREFIX}/"
+    if not url.startswith(prefix):
+        return None
+    return unquote(url[len(prefix) :])
 
 
 def _detail_prices(document: RawDocument) -> PriceSet | None:

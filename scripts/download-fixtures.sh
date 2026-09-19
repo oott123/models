@@ -51,11 +51,9 @@ curl -L --fail --compressed \
   "https://platform.stepfun.com/docs/zh/guides/pricing/details.md"
 
 mkdir -p "$ROOT_DIR/tests/fixtures/kimi"
-for page in chat-k3 chat-k27-code chat-k26 chat-k25 chat-v1; do
-  curl -L --fail --compressed \
-    -o "$ROOT_DIR/tests/fixtures/kimi/$page.md" \
-    "https://platform.kimi.com/docs/pricing/$page.md"
-done
+curl -L --fail --compressed \
+  -o "$ROOT_DIR/tests/fixtures/kimi/chat.md" \
+  "https://platform.kimi.com/docs/pricing/chat.md"
 
 mkdir -p "$ROOT_DIR/tests/fixtures/minimax"
 curl -L --fail --compressed \

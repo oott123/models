@@ -119,28 +119,31 @@ def test_deepseek_fixture_parse(tmp_path: Path) -> None:
     assert provider.id == "deepseek"
     assert len(provider.models) == 2
 
-    flash = next(model for model in provider.models if model.id == "deepseek-v4-flash")
-    assert flash.name == "deepseek-v4-flash"
+    # Footnote markers ("deepseek-flash (1)") must not leak into the model id.
+    flash = next(model for model in provider.models if model.id == "deepseek-flash")
+    assert flash.name == "deepseek-flash"
     assert flash.currency == "CNY"
-    assert flash.metadata["model_version"] == "DeepSeek-V4-Flash-0731"
+    assert flash.metadata["model_version"] == "DeepSeek-V4.1-Flash"
     assert flash.metadata["context_length"] == "1M"
+    # The page lists peak (高峰时段) and off-peak (空闲时段) prices; the peak
+    # price is the nominal one and must win over the halved off-peak figure.
     assert flash.prices.input is not None
-    assert flash.prices.input.price == Decimal("1")
+    assert flash.prices.input.price == Decimal("2")
     assert flash.prices.cache_read is not None
-    assert flash.prices.cache_read.price == Decimal("0.02")
+    assert flash.prices.cache_read.price == Decimal("0.04")
     assert flash.prices.output is not None
-    assert flash.prices.output.price == Decimal("2")
-    assert flash.prices.input.source_text == "Input: 1元 / 1M tokens"
+    assert flash.prices.output.price == Decimal("8")
+    assert flash.prices.input.source_text == "Input: 2元 / 1M tokens"
 
     pro = next(model for model in provider.models if model.id == "deepseek-v4-pro")
     assert pro.currency == "CNY"
-    assert pro.metadata["model_version"] == "DeepSeek-V4-Pro"
+    assert pro.metadata["model_version"] == "DeepSeek-V4-Pro-0813"
     assert pro.prices.input is not None
-    assert pro.prices.input.price == Decimal("3")
+    assert pro.prices.input.price == Decimal("9.0")
     assert pro.prices.cache_read is not None
-    assert pro.prices.cache_read.price == Decimal("0.025")
+    assert pro.prices.cache_read.price == Decimal("0.30")
     assert pro.prices.output is not None
-    assert pro.prices.output.price == Decimal("6")
+    assert pro.prices.output.price == Decimal("27.0")
 
 
 def test_anthropic_fixture_parse(tmp_path: Path) -> None:
@@ -162,8 +165,8 @@ def test_anthropic_fixture_parse(tmp_path: Path) -> None:
     assert model.prices.cache_write_long is not None
     assert model.prices.cache_write_long.price == 6
 
-    opus41 = next(model for model in provider.models if model.id == "claude-opus-4-1")
-    assert opus41.name == "Claude Opus 4.1"
+    opus41 = next(model for model in provider.models if model.id == "claude-opus-4-1-retired-except-on-bedrock-and-google-cloud")
+    assert opus41.name == "Claude Opus 4.1 (retired, except on Bedrock and Google Cloud)"
     assert "markdown" not in opus41.name.lower()
     assert opus41.metadata["deprecated"] is True
 
@@ -178,6 +181,12 @@ def test_anthropic_fixture_parse(tmp_path: Path) -> None:
     assert opus5.prices.cache_write.price == Decimal("6.25")
     assert opus5.prices.cache_write_long is not None
     assert opus5.prices.cache_write_long.price == Decimal("10")
+
+    # Cache read cells carry a footnote marker ("$0.25 / MTok<sup>1</sup>") that
+    # must not leak into the parsed price.
+    fable51 = next(model for model in provider.models if model.id == "claude-fable-5-1")
+    assert fable51.prices.cache_read is not None
+    assert fable51.prices.cache_read.price == Decimal("0.25")
 
 def test_anthropic_opus5_page_parse(tmp_path: Path) -> None:
     document = RawDocument(
@@ -301,16 +310,15 @@ def test_zhipu_fixture_parse(tmp_path: Path) -> None:
 
 
 def test_kimi_fixture_parse(tmp_path: Path) -> None:
-    documents = [
-        RawDocument(
-            url=f"https://platform.kimi.com/docs/pricing/{name}.md",
-            content=Path(f"tests/fixtures/kimi/{name}.md").read_text(encoding="utf-8"),
-            retrieved_at=datetime.now(UTC),
-        )
-        for name in ["chat-k3", "chat-k27-code", "chat-k26", "chat-k25", "chat-v1"]
-    ]
+    document = RawDocument(
+        url="https://platform.kimi.com/docs/pricing/chat.md",
+        content=Path("tests/fixtures/kimi/chat.md").read_text(encoding="utf-8"),
+        retrieved_at=datetime.now(UTC),
+    )
 
-    provider = KimiPlugin().parse(documents, _context(tmp_path))
+    provider = KimiPlugin().parse([document], _context(tmp_path))
+
+    assert len(provider.models) == 4
 
     k3 = next(model for model in provider.models if model.id == "kimi-k3")
     assert k3.name == "kimi-k3"
@@ -341,15 +349,6 @@ def test_kimi_fixture_parse(tmp_path: Path) -> None:
     assert k27_highspeed.prices.cache_read.price == Decimal("2.60")
     assert k27_highspeed.prices.output is not None
     assert k27_highspeed.prices.output.price == 54
-
-    v1_128k = next(model for model in provider.models if model.id == "moonshot-v1-128k")
-    assert v1_128k.prices.input is not None
-    assert v1_128k.prices.input.price == 10
-    assert v1_128k.prices.cache_read is None
-    assert v1_128k.prices.output is not None
-    assert v1_128k.prices.output.price == 30
-
-    assert len(provider.models) == 11
 
 
 def test_xiaomi_fixture_parse(tmp_path: Path) -> None:
@@ -845,6 +844,42 @@ def test_orcarouter_fixture_parse(tmp_path: Path) -> None:
         "google-gemini-embedding-001",
     }
     assert provider.sources[0].retrieved_at == document.retrieved_at
+
+
+def test_orcarouter_detail_document_follows_requested_url(tmp_path: Path) -> None:
+    # OrcaRouter answers a request for the unprefixed slug with a payload that
+    # names the canonical "openai/..." model. The document must stay attributed
+    # to the row that requested it, otherwise that row silently falls back to
+    # ratio-derived flat prices.
+    pricing = Path("tests/fixtures/orcarouter/pricing.json").read_text(encoding="utf-8")
+    pricing = pricing.replace(
+        '"model_name": "openai/gpt-5-mini",',
+        '"model_name": "gpt-5.6-luna",',
+    ).replace(
+        '"display_name": "OpenAI: GPT-5 Mini",',
+        '"display_name": "gpt-5.6-luna",',
+    )
+    detail = Path("tests/fixtures/orcarouter/gpt-5.6-luna.json").read_text(encoding="utf-8")
+    retrieved_at = datetime.now(UTC)
+    documents = [
+        RawDocument(
+            url="https://api.orcarouter.ai/api/pricing",
+            content=pricing,
+            retrieved_at=retrieved_at,
+            content_type="application/json",
+        ),
+        RawDocument(
+            url="https://www.orcarouter.ai/api/public/models/gpt-5.6-luna",
+            content=detail,
+            retrieved_at=retrieved_at,
+            content_type="application/json",
+        ),
+    ]
+
+    provider = OrcaRouterPlugin().parse(documents, _context(tmp_path))
+    model = next(model for model in provider.models if model.id == "gpt-5-6-luna")
+    assert model.prices.input.type == "tiered"
+    assert [tier.price for tier in model.prices.input.tiers] == [Decimal("0.2"), Decimal("0.4")]
 
 
 def test_orcarouter_tiered_detail_parse(tmp_path: Path) -> None:

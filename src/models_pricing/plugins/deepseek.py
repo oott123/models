@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import re
+
 from bs4 import BeautifulSoup
 
 from models_pricing.core.fetch import RawDocument
@@ -15,7 +17,18 @@ _PRICE_ROW_LABELS = (
     ("百万tokens输出", "output", "Output"),
 )
 
+_PRICE_KIND_LABELS = {kind: label for _text, kind, label in _PRICE_ROW_LABELS}
+
+# Time-of-day bands. The page prices every model twice: 高峰时段 (peak, the
+# nominal list price) and 空闲时段 (off-peak, exactly half of peak). The export
+# schema has no time dimension, so peak is recorded and off-peak rows are
+# ignored.
+_PEAK_BAND_LABEL = "高峰时段"
+_OFF_PEAK_BAND_LABEL = "空闲时段"
+
 _DETAIL_ROW_LABELS = {"模型版本": "model_version", "上下文长度": "context_length", "输出长度": "max_output_length"}
+
+_MODEL_FOOTNOTE_PATTERN = re.compile(r"\s*\(\d+\)\s*$")
 
 
 class Plugin:
@@ -64,30 +77,50 @@ def _models_from_page(document: RawDocument) -> list[ModelPricing]:
         if header is None:
             continue
 
-        model_names = _expand(header[1:])
+        model_names = [_clean_model_name(name) for name in _expand(header[1:])]
         prices_by_model: list[dict[str, FlatPrice]] = [{} for _ in model_names]
         details_by_model: list[dict[str, str]] = [{} for _ in model_names]
+        current_kind: str | None = None
         for cells in rows:
-            price_hit = next(
+            metric_hit = next(
                 (
-                    (index, kind, english_label)
+                    (index, kind)
                     for index, (text, _span) in enumerate(cells)
-                    for label, kind, english_label in _PRICE_ROW_LABELS
-                    if text.startswith(label)
+                    for label, kind, _label in _PRICE_ROW_LABELS
+                    if _strip_spaces(text) == _strip_spaces(label)
                 ),
                 None,
             )
-            if price_hit is not None:
-                label_index, kind, english_label = price_hit
-                for model_index, value in enumerate(_expand(cells[label_index + 1 :])[: len(model_names)]):
-                    price = _price(value, document, english_label)
-                    if price is not None:
-                        prices_by_model[model_index][kind] = price
+            band_index = next(
+                (
+                    index
+                    for index, (text, _span) in enumerate(cells)
+                    if _strip_spaces(text) in {_PEAK_BAND_LABEL, _OFF_PEAK_BAND_LABEL}
+                ),
+                None,
+            )
+            if metric_hit is None and band_index is None:
+                if cells and cells[0][0] in _DETAIL_ROW_LABELS:
+                    key = _DETAIL_ROW_LABELS[cells[0][0]]
+                    for model_index, value in enumerate(_expand(cells[1:])[: len(model_names)]):
+                        details_by_model[model_index][key] = value
                 continue
-            if cells and cells[0][0] in _DETAIL_ROW_LABELS:
-                key = _DETAIL_ROW_LABELS[cells[0][0]]
-                for model_index, value in enumerate(_expand(cells[1:])[: len(model_names)]):
-                    details_by_model[model_index][key] = value
+
+            if metric_hit is not None:
+                current_kind = metric_hit[1]
+            if current_kind is None:
+                continue
+
+            # The page restates every price per time-of-day band; only the peak
+            # band is recorded, because the schema has no time dimension.
+            if band_index is not None and _strip_spaces(cells[band_index][0]) != _PEAK_BAND_LABEL:
+                continue
+            value_index = band_index if band_index is not None else metric_hit[0]
+            english_label = _PRICE_KIND_LABELS[current_kind]
+            for model_index, value in enumerate(_expand(cells[value_index + 1 :])[: len(model_names)]):
+                price = _price(value, document, english_label)
+                if price is not None:
+                    prices_by_model[model_index][current_kind] = price
 
         return [
             ModelPricing(
@@ -109,6 +142,15 @@ def _models_from_page(document: RawDocument) -> list[ModelPricing]:
             if prices
         ]
     return []
+
+
+def _clean_model_name(value: str) -> str:
+    # Footnote markers render as "deepseek-flash (1)".
+    return _MODEL_FOOTNOTE_PATTERN.sub("", value).strip()
+
+
+def _strip_spaces(value: str) -> str:
+    return "".join(value.split())
 
 
 def _expand(cells: list[tuple[str, int]]) -> list[str]:

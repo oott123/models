@@ -48,13 +48,7 @@ class Plugin:
                     prices = PriceSet(
                         input=_price(normalized_row.get("base input tokens"), document, "Base Input Tokens"),
                         output=_price(normalized_row.get("output tokens"), document, "Output Tokens"),
-                        cache_read=_price(
-                            normalized_row.get("cache hits & refreshes")
-                            or normalized_row.get("cache hits")
-                            or normalized_row.get("cache read"),
-                            document,
-                            "Cache Hits & Refreshes",
-                        ),
+                        cache_read=_cache_read_price(normalized_row, document),
                         cache_write=_price(normalized_row.get("5m cache writes"), document, "5m Cache Writes"),
                         cache_write_long=_price(normalized_row.get("1h cache writes"), document, "1h Cache Writes"),
                         implicit_cache_read=None,
@@ -98,6 +92,16 @@ def _normalize_header(value: str) -> str:
     return " ".join(value.lower().replace("\xa0", " ").split())
 
 
+def _cache_read_price(normalized_row: dict[str, str], document: RawDocument) -> FlatPrice | None:
+    # The docs table has carried "Cache Hits & Refreshes", "Cache Hits" and
+    # "Cache Hits and refreshes" for this column; match the prefix so a rewording
+    # cannot silently drop the cache read price.
+    for header, value in normalized_row.items():
+        if header.startswith("cache hits"):
+            return _price(value, document, "Cache Hits & Refreshes")
+    return _price(normalized_row.get("cache read"), document, "Cache Hits & Refreshes")
+
+
 def _clean_model_name(value: str) -> str:
     cleaned = re.sub(r"\s*\(\[deprecated\]\([^)]+\)\)", "", value)
     cleaned = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", cleaned)
@@ -105,7 +109,10 @@ def _clean_model_name(value: str) -> str:
 
 
 def _is_deprecated(value: str) -> bool:
-    return "deprecated" in value.lower()
+    # The table has labelled withdrawn models as both "deprecated" and
+    # "retired"; either wording means the model is no longer generally served.
+    lowered = value.lower()
+    return "deprecated" in lowered or "retired" in lowered
 
 
 def _parse_opus_page(models: dict[str, ModelPricing], document: RawDocument) -> None:

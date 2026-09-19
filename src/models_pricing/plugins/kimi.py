@@ -9,12 +9,12 @@ from models_pricing.core.normalize import normalize_model_id, normalize_price_pe
 from models_pricing.core.plugin import PluginContext
 from models_pricing.core.schema import FlatPrice, ModelPricing, PriceSet, PricingSource, ProviderPricing
 
+# Kimi consolidated its per-model pricing pages into a single aggregate page.
+# The former chat-k3/chat-k27-code/chat-k26 URLs now serve that same aggregate
+# content, and chat-k25/chat-v1 serve the model list page, which carries no
+# pricing table at all.
 PRICING_URLS = [
-    "https://platform.kimi.com/docs/pricing/chat-k3.md",
-    "https://platform.kimi.com/docs/pricing/chat-k27-code.md",
-    "https://platform.kimi.com/docs/pricing/chat-k26.md",
-    "https://platform.kimi.com/docs/pricing/chat-k25.md",
-    "https://platform.kimi.com/docs/pricing/chat-v1.md",
+    "https://platform.kimi.com/docs/pricing/chat.md",
 ]
 
 

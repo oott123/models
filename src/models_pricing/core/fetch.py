@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import time
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -9,9 +10,20 @@ from typing import Any
 
 import httpx
 
+_RETRY_ATTEMPTS = 3
+_RETRY_BACKOFF_SECONDS = 1.0
+
 
 class FetchError(RuntimeError):
     pass
+
+
+def _is_retryable(exc: httpx.HTTPError) -> bool:
+    # Timeouts, resets and 5xx responses are transient upstream conditions;
+    # everything else (404, 403, ...) will not change on a retry.
+    if isinstance(exc, httpx.HTTPStatusError):
+        return exc.response.status_code >= 500
+    return isinstance(exc, httpx.TransportError)
 
 
 @dataclass(frozen=True)
@@ -49,6 +61,7 @@ class FetchClient:
         *,
         headers: dict[str, str] | None = None,
         cache_key: str | None = None,
+        timeout: float | None = None,
     ) -> RawDocument:
         key = cache_key or url
         cached = self._read_cache(url, key)
@@ -56,12 +69,17 @@ class FetchClient:
             return cached
 
         request_headers = {**self.headers, **(headers or {})}
-        try:
-            with httpx.Client(timeout=self.timeout, follow_redirects=True) as client:
-                response = client.get(url, headers=request_headers)
-                response.raise_for_status()
-        except httpx.HTTPError as exc:
-            raise FetchError(f"failed to fetch {url}: {exc}") from exc
+        timeout_value = self.timeout if timeout is None else timeout
+        for attempt in range(1, _RETRY_ATTEMPTS + 1):
+            try:
+                with httpx.Client(timeout=timeout_value, follow_redirects=True) as client:
+                    response = client.get(url, headers=request_headers)
+                    response.raise_for_status()
+                break
+            except httpx.HTTPError as exc:
+                if attempt >= _RETRY_ATTEMPTS or not _is_retryable(exc):
+                    raise FetchError(f"failed to fetch {url}: {exc}") from exc
+                time.sleep(_RETRY_BACKOFF_SECONDS * attempt)
 
         document = RawDocument(
             url=str(response.url),
@@ -78,9 +96,10 @@ class FetchClient:
         *,
         headers: dict[str, str] | None = None,
         cache_key: str | None = None,
+        timeout: float | None = None,
     ) -> RawDocument:
         request_headers = {"Accept": "application/json", **(headers or {})}
-        document = self.get_text(url, headers=request_headers, cache_key=cache_key)
+        document = self.get_text(url, headers=request_headers, cache_key=cache_key, timeout=timeout)
         document.json()
         return document
 
