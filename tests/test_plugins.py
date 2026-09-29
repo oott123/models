@@ -327,6 +327,10 @@ def test_kimi_fixture_parse(tmp_path: Path) -> None:
     assert k3.prices.input.price == Decimal("20.00")
     assert k3.prices.cache_read is not None
     assert k3.prices.cache_read.price == Decimal("2.00")
+    assert k3.prices.cache_write is not None
+    assert k3.prices.cache_write.price == Decimal("20.00")
+    assert k3.prices.cache_write_long is not None
+    assert k3.prices.cache_write_long.price == Decimal("40.00")
     assert k3.prices.output is not None
     assert k3.prices.output.price == 100
     assert k3.metadata["context_window_tokens"] == 1048576
@@ -340,6 +344,8 @@ def test_kimi_fixture_parse(tmp_path: Path) -> None:
     assert k26.prices.cache_read.price == Decimal("1.10")
     assert k26.prices.output is not None
     assert k26.prices.output.price == 27
+    assert k26.prices.cache_write is None
+    assert k26.prices.cache_write_long is None
     assert k26.metadata["context_window_tokens"] == 262144
 
     k27_highspeed = next(model for model in provider.models if model.id == "kimi-k2-7-code-highspeed")
@@ -415,7 +421,29 @@ def test_xiaomi_current_fixture_parse(tmp_path: Path) -> None:
     assert pro.prices.output is not None
     assert pro.prices.output.price == 6
     assert pro.metadata["overseas_pricing"]["prices_per_1m_tokens"]["input"][0]["price"] == Decimal("0.435")
-    assert {model.id for model in provider.models} == {"mimo-v2-5", "mimo-v2-5-pro"}
+
+    # `mimo-v2.6-pro` shares its Real-time API row with `mimo-v2.5-pro` (rowspan cell).
+    pro_26 = next(model for model in provider.models if model.id == "mimo-v2-6-pro")
+    assert pro_26.prices.input is not None
+    assert pro_26.prices.input.price == 3
+    assert pro_26.prices.output is not None
+    assert pro_26.prices.output.price == 6
+
+    ultraspeed = next(model for model in provider.models if model.id == "mimo-v2-6-pro-ultraspeed")
+    assert ultraspeed.prices.input is not None
+    assert ultraspeed.prices.input.price == 30
+    assert ultraspeed.prices.cache_read is not None
+    assert ultraspeed.prices.cache_read.price == Decimal("0.25")
+    assert ultraspeed.prices.output is not None
+    assert ultraspeed.prices.output.price == 60
+
+    assert {model.id for model in provider.models} == {
+        "mimo-v2-5",
+        "mimo-v2-5-pro",
+        "mimo-v2-6-flash",
+        "mimo-v2-6-pro",
+        "mimo-v2-6-pro-ultraspeed",
+    }
 
 
 def test_vercel_fixture_parse(tmp_path: Path) -> None:
@@ -481,6 +509,22 @@ def test_stepfun_fixture_parse(tmp_path: Path) -> None:
     assert turbo_vision.prices.cache_read.price == Decimal("0.5")
     assert turbo_vision.prices.output is not None
     assert turbo_vision.prices.output.price == 8
+
+    flash_37 = next(model for model in provider.models if model.id == "step-3-7-flash")
+    assert flash_37.prices.input is not None
+    assert flash_37.prices.input.price == Decimal("1.35")
+    assert flash_37.prices.cache_read is not None
+    assert flash_37.prices.cache_read.price == Decimal("0.27")
+    assert flash_37.prices.output is not None
+    assert flash_37.prices.output.price == Decimal("8.1")
+
+    preview = next(model for model in provider.models if model.id == "step-5-preview")
+    assert preview.prices.input is not None
+    assert preview.prices.input.price == 7
+    assert preview.prices.cache_read is not None
+    assert preview.prices.cache_read.price == Decimal("0.35")
+    assert preview.prices.output is not None
+    assert preview.prices.output.price == 20
 
     flash = next(model for model in provider.models if model.id == "step-3-5-flash")
     assert flash.prices.input is not None

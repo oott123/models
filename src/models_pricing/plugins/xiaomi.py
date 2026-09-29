@@ -96,8 +96,8 @@ class _ParsedRow:
 def _parse_pricing_table(table: list[dict[str, str]], document: RawDocument, *, currency: str) -> list[_ParsedRow]:
     rows: list[_ParsedRow] = []
     for raw_row in table:
-        cells = list(raw_row.values())
-        if len(cells) < 4:
+        cells = _price_cells(raw_row)
+        if cells is None:
             continue
         model_names = _extract_model_names(cells[0])
         if not model_names:
@@ -145,6 +145,25 @@ def _parse_pricing_table(table: list[dict[str, str]], document: RawDocument, *, 
                 )
             )
     return rows
+
+
+def _price_cells(raw_row: dict[str, str]) -> list[str] | None:
+    """Model and price cells for a row, dropping the service tier column.
+
+    The current pricing page splits each table into `Real-time API` and
+    `Batch API` row groups; only the standard real-time tier is exported.
+    """
+    if "Inference Type" not in raw_row:
+        cells = list(raw_row.values())
+        return cells if len(cells) >= 4 else None
+    if raw_row["Inference Type"].strip() != "Real-time API":
+        return None
+    return [
+        raw_row.get("Model Name", ""),
+        raw_row.get("Input (Cache Hit)", ""),
+        raw_row.get("Input (Cache Miss)", ""),
+        raw_row.get("Output", ""),
+    ]
 
 
 def _extract_model_names(value: str) -> list[str]:

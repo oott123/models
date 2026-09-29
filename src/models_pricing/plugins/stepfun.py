@@ -37,7 +37,7 @@ class Plugin:
         context: PluginContext,
     ) -> ProviderPricing:
         document = documents[0]
-        tables = extract_html_or_markdown_tables(document.content)
+        tables = [_normalize_headers(table) for table in extract_html_or_markdown_tables(document.content)]
         models: list[ModelPricing] = []
         for table in tables:
             if not _is_token_pricing_table(table):
@@ -77,6 +77,19 @@ class _ParsedRow:
         self.output_price = output_price
         self.tiers = tiers
         self.source_row = source_row
+
+
+_HEADER_PUNCTUATION = str.maketrans({"（": "(", "）": ")"})
+
+
+def _normalize_header(value: str) -> str:
+    return " ".join(value.translate(_HEADER_PUNCTUATION).split())
+
+
+def _normalize_headers(table: list[dict[str, str]]) -> list[dict[str, str]]:
+    # Upstream mixes full-width and half-width parentheses in otherwise identical
+    # column titles, so normalize before matching headers.
+    return [{_normalize_header(key): value for key, value in row.items()} for row in table]
 
 
 def _is_token_pricing_table(table: list[dict[str, str]]) -> bool:
