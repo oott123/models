@@ -75,13 +75,13 @@ def test_openai_fixture_parse(tmp_path: Path) -> None:
 
     gpt56 = next(model for model in provider.models if model.id == "gpt-5-6-sol")
     assert gpt56.prices.input is not None
-    assert [tier.price for tier in gpt56.prices.input.tiers] == [Decimal("5"), Decimal("10")]
+    assert [tier.price for tier in gpt56.prices.input.tiers] == [Decimal("4"), Decimal("8")]
     assert gpt56.prices.cache_read is not None
-    assert [tier.price for tier in gpt56.prices.cache_read.tiers] == [Decimal("0.5"), Decimal("1.0")]
+    assert [tier.price for tier in gpt56.prices.cache_read.tiers] == [Decimal("0.4"), Decimal("0.8")]
     assert gpt56.prices.cache_write is not None
-    assert [tier.price for tier in gpt56.prices.cache_write.tiers] == [Decimal("6.25"), Decimal("12.50")]
+    assert [tier.price for tier in gpt56.prices.cache_write.tiers] == [Decimal("5.00"), Decimal("10.00")]
     assert gpt56.prices.output is not None
-    assert [tier.price for tier in gpt56.prices.output.tiers] == [Decimal("30"), Decimal("45.0")]
+    assert [tier.price for tier in gpt56.prices.output.tiers] == [Decimal("20"), Decimal("30")]
 
     terra = next(model for model in provider.models if model.id == "gpt-5-6-terra")
     assert terra.name == "gpt-5.6-terra"
