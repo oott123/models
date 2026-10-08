@@ -188,6 +188,50 @@ def test_anthropic_fixture_parse(tmp_path: Path) -> None:
     assert fable51.prices.cache_read is not None
     assert fable51.prices.cache_read.price == Decimal("0.25")
 
+
+def test_anthropic_haiku55_prompt_length_tiers(tmp_path: Path) -> None:
+    html = Path("tests/fixtures/anthropic/pricing.html").read_text(encoding="utf-8")
+    document = RawDocument(
+        url="https://platform.claude.com/docs/en/about-claude/pricing.md",
+        content=html,
+        retrieved_at=datetime.now(UTC),
+    )
+
+    provider = AnthropicPlugin().parse([document], _context(tmp_path))
+
+    # The two prompt-length rows must merge into a single entry, not two models.
+    haiku_ids = [model.id for model in provider.models if "haiku-5-5" in model.id]
+    assert haiku_ids == ["claude-haiku-5-5"]
+
+    model = next(model for model in provider.models if model.id == "claude-haiku-5-5")
+    assert model.name == "Claude Haiku 5.5"
+    assert model.metadata["tiered_by_prompt_length"] is True
+
+    assert model.prices.input is not None
+    assert model.prices.input.type == "tiered"
+    assert model.prices.input.basis == "input_tokens"
+    assert [(tier.min_input_tokens, tier.max_input_tokens, tier.price) for tier in model.prices.input.tiers] == [
+        (0, 100000, Decimal("0.10")),
+        (100001, None, Decimal("0.50")),
+    ]
+
+    assert model.prices.output is not None
+    assert model.prices.output.type == "tiered"
+    assert [tier.price for tier in model.prices.output.tiers] == [Decimal("0.50"), Decimal("2.50")]
+
+    assert model.prices.cache_read is not None
+    assert model.prices.cache_read.type == "tiered"
+    assert [tier.price for tier in model.prices.cache_read.tiers] == [Decimal("0.01"), Decimal("0.05")]
+
+    assert model.prices.cache_write is not None
+    assert model.prices.cache_write.type == "tiered"
+    assert [tier.price for tier in model.prices.cache_write.tiers] == [Decimal("0.125"), Decimal("0.625")]
+
+    assert model.prices.cache_write_long is not None
+    assert model.prices.cache_write_long.type == "tiered"
+    assert [tier.price for tier in model.prices.cache_write_long.tiers] == [Decimal("0.20"), Decimal("1")]
+
+
 def test_anthropic_opus5_page_parse(tmp_path: Path) -> None:
     document = RawDocument(
         url="https://www.anthropic.com/claude/opus",
