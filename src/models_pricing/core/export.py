@@ -15,7 +15,14 @@ from models_pricing.core.plugin import (
     PricingPlugin,
     UnsupportedDynamicSource,
 )
-from models_pricing.core.schema import PricingExport, ProviderPricing
+from models_pricing.core.schema import (
+    PRICE_KINDS,
+    FlatPrice,
+    ModelPricing,
+    PriceSet,
+    PricingExport,
+    ProviderPricing,
+)
 
 
 def run_plugin(plugin: PricingPlugin, context: PluginContext) -> PluginExecutionResult:
@@ -47,7 +54,7 @@ def build_export(results: list[PluginExecutionResult], generated_at: datetime | 
 
 
 def export_to_json(pricing_export: PricingExport, *, pretty: bool = False) -> str:
-    payload = pricing_export.model_dump(mode="python")
+    payload = _catalog_payload(pricing_export)
     payload = decimal_to_json_number(payload)
     return json.dumps(
         payload,
@@ -55,6 +62,52 @@ def export_to_json(pricing_export: PricingExport, *, pretty: bool = False) -> st
         indent=2 if pretty else None,
         separators=None if pretty else (",", ":"),
     ) + "\n"
+
+
+def _catalog_payload(pricing_export: PricingExport) -> dict[str, object]:
+    return {
+        "schema_version": pricing_export.schema_version,
+        "providers": [_provider_payload(provider) for provider in pricing_export.providers],
+    }
+
+
+def _provider_payload(provider: ProviderPricing) -> dict[str, object]:
+    return {
+        "id": provider.id,
+        "name": provider.name,
+        "models": [_model_payload(model) for model in provider.models],
+    }
+
+
+def _model_payload(model: ModelPricing) -> dict[str, object]:
+    return {
+        "id": model.id,
+        "name": model.name,
+        "aliases": model.aliases,
+        "currency": model.currency,
+        "unit": model.unit,
+        "prices": _prices_payload(model.prices),
+    }
+
+
+def _prices_payload(prices: PriceSet) -> dict[str, object]:
+    payload: dict[str, object] = {}
+    for field in PRICE_KINDS:
+        price = getattr(prices, field)
+        if price is None:
+            continue
+        if isinstance(price, FlatPrice):
+            payload[field] = {"type": price.type, "price": price.price}
+        else:
+            payload[field] = {
+                "type": price.type,
+                "basis": price.basis,
+                "tiers": [
+                    {"min_input_tokens": tier.min_input_tokens, "price": tier.price}
+                    for tier in price.tiers
+                ],
+            }
+    return payload
 
 
 def write_export(pricing_export: PricingExport, output: Path | None, *, pretty: bool = False) -> str | None:

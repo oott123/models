@@ -68,4 +68,14 @@ def test_export_decimal_prices_are_json_numbers() -> None:
 
     data = json.loads(export_to_json(payload))
 
+    assert data["schema_version"] == "1.0"
+
+    provider = data["providers"][0]
+    assert sorted(provider.keys()) == ["id", "models", "name"]
+    model = provider["models"][0]
+    assert sorted(model.keys()) == ["aliases", "currency", "id", "name", "prices", "unit"]
+    assert sorted(model["prices"].keys()) == ["input"]
+    assert sorted(model["prices"]["input"].keys()) == ["price", "type"]
+
     assert data["providers"][0]["models"][0]["prices"]["input"]["price"] == 0.25
+

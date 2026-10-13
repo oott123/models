@@ -52,12 +52,16 @@ The export has a stable top-level shape:
 ```json
 {
   "schema_version": "1.0",
-  "generated_at": "2026-05-06T00:00:00Z",
   "providers": []
 }
 ```
 
-Each model includes six price fields:
+Each provider contains `id`, `name`, and `models`. Each model contains `id`,
+`name`, `aliases`, `currency`, `unit`, and `prices`. Each price is either a flat
+price with `type` and `price`, or a tiered price with `type`, `basis`, and
+`tiers`; each tier keeps `min_input_tokens` and `price`.
+
+Each model includes up to six price fields:
 
 - `input`
 - `output`
@@ -66,9 +70,9 @@ Each model includes six price fields:
 - `cache_write_long`
 - `implicit_cache_read`
 
-Each price is either `null`, a flat price, or a tiered price. Tiered prices are based on input tokens and use `min_input_tokens` and `max_input_tokens` bounds.
-
-All token prices are normalized to `per_1m_tokens`. Provider native currency is preserved, currently as ISO 4217 currency codes such as `USD`.
+Empty price fields are omitted. All token prices are normalized to
+`per_1m_tokens`. Provider native currency is preserved, currently as ISO 4217
+currency codes such as `USD`.
 
 ## Development
 
