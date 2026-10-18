@@ -26,6 +26,16 @@ curl -L --fail --compressed \
   -o "$ROOT_DIR/tests/fixtures/xai/models.md" \
   "https://docs.x.ai/developers/models.md"
 
+# The Gemini pricing page's own Markdown export (pricing.md.txt) lags the HTML:
+# at the time of writing it omitted gemini-4-argon and several other models, so
+# the HTML page is the fixture source.
+mkdir -p "$ROOT_DIR/tests/fixtures/google"
+curl -L --fail --compressed \
+  -H "User-Agent: models-pricing/0.1 (+https://github.com/)" \
+  -H "Accept: text/html,application/json,text/plain;q=0.9,*/*;q=0.8" \
+  -o "$ROOT_DIR/tests/fixtures/google/pricing.html" \
+  "https://ai.google.dev/gemini-api/docs/pricing"
+
 # The Cursor pricing table is rendered from a MODELS array embedded in one of
 # the site's JavaScript chunks; the chunk filename is hashed per deploy, so
 # discover it from the pricing page HTML.

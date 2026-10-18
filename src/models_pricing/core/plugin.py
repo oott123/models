@@ -63,6 +63,7 @@ def builtin_plugins() -> list[PricingPlugin]:
         AnthropicPlugin,
         CursorPlugin,
         DeepSeekPlugin,
+        GooglePlugin,
         KimiPlugin,
         MinimaxPlugin,
         OpenAIPlugin,
@@ -91,6 +92,7 @@ def builtin_plugins() -> list[PricingPlugin]:
         VercelPlugin(),
         CursorPlugin(),
         XAIPlugin(),
+        GooglePlugin(),
     ]
 
 

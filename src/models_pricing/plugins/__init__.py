@@ -3,6 +3,7 @@
 from models_pricing.plugins.anthropic import Plugin as AnthropicPlugin
 from models_pricing.plugins.cursor import Plugin as CursorPlugin
 from models_pricing.plugins.deepseek import Plugin as DeepSeekPlugin
+from models_pricing.plugins.google import Plugin as GooglePlugin
 from models_pricing.plugins.kimi import Plugin as KimiPlugin
 from models_pricing.plugins.minimax import Plugin as MinimaxPlugin
 from models_pricing.plugins.openai import Plugin as OpenAIPlugin
@@ -19,6 +20,7 @@ __all__ = [
     "AnthropicPlugin",
     "CursorPlugin",
     "DeepSeekPlugin",
+    "GooglePlugin",
     "KimiPlugin",
     "MinimaxPlugin",
     "OpenAIPlugin",

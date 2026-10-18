@@ -9,6 +9,7 @@ from models_pricing.core.plugin import PluginContext
 from models_pricing.plugins.anthropic import Plugin as AnthropicPlugin
 from models_pricing.plugins.cursor import Plugin as CursorPlugin
 from models_pricing.plugins.deepseek import Plugin as DeepSeekPlugin
+from models_pricing.plugins.google import Plugin as GooglePlugin
 from models_pricing.plugins.kimi import Plugin as KimiPlugin
 from models_pricing.plugins.minimax import Plugin as MinimaxPlugin
 from models_pricing.plugins.openai import Plugin as OpenAIPlugin
@@ -898,6 +899,56 @@ def test_xai_fixture_parse(tmp_path: Path) -> None:
     grok_build = next(model for model in provider.models if model.id == "grok-build-0-1")
     assert grok_build.metadata["context_window_tokens"] == 256000
     assert [tier.price for tier in grok_build.prices.input.tiers] == [Decimal("1.00"), Decimal("2.00")]
+
+
+def test_google_fixture_parse(tmp_path: Path) -> None:
+    document = RawDocument(
+        url="https://ai.google.dev/gemini-api/docs/pricing",
+        content=Path("tests/fixtures/google/pricing.html").read_text(encoding="utf-8"),
+        retrieved_at=datetime.now(UTC),
+    )
+
+    provider = GooglePlugin().parse([document], _context(tmp_path))
+
+    assert provider.id == "google"
+    assert provider.sources[0].retrieved_at == document.retrieved_at
+    assert "gemini-4-argon" in {model.id for model in provider.models}
+
+    argon = next(model for model in provider.models if model.id == "gemini-4-argon")
+    assert argon.name == "Gemini 4 Argon"
+    assert argon.currency == "USD"
+    assert argon.prices.input is not None
+    assert argon.prices.input.price == Decimal("2.00")
+    assert argon.prices.output is not None
+    assert argon.prices.output.price == Decimal("10.00")
+    assert argon.prices.cache_read is not None
+    assert argon.prices.cache_read.price == Decimal("0.10")
+
+    # Prompt-length tiers include a second row written without the trailing
+    # "tokens" ("$15.00, prompts > 200k"); it must not be dropped.
+    pro = next(model for model in provider.models if model.id == "gemini-2.5-pro")
+    assert pro.prices.input is not None
+    assert pro.prices.input.type == "tiered"
+    assert [tier.price for tier in pro.prices.input.tiers] == [Decimal("1.25"), Decimal("2.50")]
+    assert [tier.max_input_tokens for tier in pro.prices.input.tiers] == [200000, None]
+    assert pro.prices.output is not None
+    assert [tier.price for tier in pro.prices.output.tiers] == [Decimal("10.00"), Decimal("15.00")]
+    assert pro.prices.cache_read is not None
+    assert [tier.price for tier in pro.prices.cache_read.tiers] == [Decimal("0.125"), Decimal("0.25")]
+
+    # Audio-priced rows keep the token rate and drop the $/min equivalent.
+    flash = next(model for model in provider.models if model.id == "gemini-2.5-flash")
+    assert flash.prices.input is not None
+    assert flash.prices.input.price == Decimal("0.30")
+    assert flash.prices.cache_read is not None
+    assert flash.prices.cache_read.price == Decimal("0.03")
+
+    # Image-output rows price per image, not per token, so no output price is
+    # recorded for them.
+    image = next(model for model in provider.models if model.id == "gemini-2.5-flash-image")
+    assert image.prices.input is not None
+    assert image.prices.input.price == Decimal("0.30")
+    assert image.prices.output is None
 
 
 def test_orcarouter_fixture_parse(tmp_path: Path) -> None:

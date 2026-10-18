@@ -99,4 +99,4 @@ Refresh pricing fixtures from provider pages:
 bash scripts/download-fixtures.sh
 ```
 
-OpenAI is downloaded from `https://developers.openai.com/api/docs/pricing.md`, which exposes the pricing page source in a machine-readable Markdown/MDX form. Anthropic is downloaded from `https://platform.claude.com/docs/en/about-claude/pricing.md`.
+OpenAI is downloaded from `https://developers.openai.com/api/docs/pricing.md`, which exposes the pricing page source in a machine-readable Markdown/MDX form. Anthropic is downloaded from `https://platform.claude.com/docs/en/about-claude/pricing.md`. Google is downloaded from `https://ai.google.dev/gemini-api/docs/pricing`: the page's plain-text export (`pricing.md.txt`) lags the HTML and omitted `gemini-4-argon` and other models when this fixture was captured, so the HTML page is authoritative.
