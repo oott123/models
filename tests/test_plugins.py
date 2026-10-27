@@ -106,6 +106,24 @@ def test_openai_fixture_parse(tmp_path: Path) -> None:
     assert luna.prices.output is not None
     assert [tier.price for tier in luna.prices.output.tiers] == [Decimal("1.20"), Decimal("1.80")]
 
+    # The cache-write columns are published per TTL (30m/12h); the 30m tier is
+    # the default cache_write and the 12h tier the long-retention cache_write_long.
+    terra61 = next(model for model in provider.models if model.id == "gpt-6-1-terra")
+    assert terra61.prices.input is not None
+    assert [tier.price for tier in terra61.prices.input.tiers] == [Decimal("1.00"), Decimal("2.00")]
+    assert terra61.prices.cache_read is not None
+    assert [tier.price for tier in terra61.prices.cache_read.tiers] == [Decimal("0.05"), Decimal("0.10")]
+    assert terra61.prices.cache_write is not None
+    assert [tier.price for tier in terra61.prices.cache_write.tiers] == [Decimal("1.25"), Decimal("2.50")]
+    assert terra61.prices.cache_write_long is not None
+    assert [tier.price for tier in terra61.prices.cache_write_long.tiers] == [Decimal("2.50"), Decimal("5.00")]
+    assert terra61.prices.output is not None
+    assert [tier.price for tier in terra61.prices.output.tiers] == [Decimal("5.00"), Decimal("7.50")]
+
+    # Models without cache-write pricing keep both cache-write keys empty.
+    assert mdx_model.prices.cache_write is None
+    assert mdx_model.prices.cache_write_long is None
+
 
 def test_deepseek_fixture_parse(tmp_path: Path) -> None:
     html = Path("tests/fixtures/deepseek/pricing.html").read_text(encoding="utf-8")

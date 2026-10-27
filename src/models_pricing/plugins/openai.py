@@ -16,6 +16,15 @@ PRICING_URL = "https://developers.openai.com/api/docs/pricing.md"
 # flagship generation shares the same 272K split.
 _DEFAULT_LONG_CONTEXT_MIN_TOKENS = 272_000
 
+# Cache writes are published per TTL: the default 30m tier maps to `cache_write`
+# and the 12h tier to `cache_write_long`, matching how other providers expose
+# their short/long cache retention rates. Older revisions of the page carried a
+# single unnamed "cache writes" column, which is the same 30m tier.
+_CACHE_WRITE_COLUMNS = ("short context 30m write", "short context cache writes")
+_CACHE_WRITE_LONG_COLUMNS = ("short context 12h write",)
+_LONG_CONTEXT_CACHE_WRITE_COLUMNS = ("long context 30m write", "long context cache writes")
+_LONG_CONTEXT_CACHE_WRITE_LONG_COLUMNS = ("long context 12h write",)
+
 _MISSING_VALUES = {"", "-", "—", "N/A"}
 
 
@@ -131,19 +140,34 @@ def _flagship_model(row: dict[str, str], document: RawDocument) -> ModelPricing 
             long_context_min,
         ),
         cache_write=_short_long_price(
-            cells.get("short context cache writes"),
-            cells.get("long context cache writes"),
+            _cell(cells, _CACHE_WRITE_COLUMNS),
+            _cell(cells, _LONG_CONTEXT_CACHE_WRITE_COLUMNS),
             document,
             "Cache Writes",
             long_context_min,
         ),
-        cache_write_long=None,
+        cache_write_long=_short_long_price(
+            _cell(cells, _CACHE_WRITE_LONG_COLUMNS),
+            _cell(cells, _LONG_CONTEXT_CACHE_WRITE_LONG_COLUMNS),
+            document,
+            "Cache Writes (12h)",
+            long_context_min,
+        ),
         implicit_cache_read=None,
     )
-    if prices.input is None and prices.output is None and prices.cache_read is None and prices.cache_write is None:
+    if (
+        prices.input is None
+        and prices.output is None
+        and prices.cache_read is None
+        and prices.cache_write is None
+        and prices.cache_write_long is None
+    ):
         return None
 
-    has_long_context_rate = any(isinstance(price, TieredPrice) for price in (prices.input, prices.output, prices.cache_read, prices.cache_write))
+    has_long_context_rate = any(
+        isinstance(price, TieredPrice)
+        for price in (prices.input, prices.output, prices.cache_read, prices.cache_write, prices.cache_write_long)
+    )
     return ModelPricing(
         id=normalize_model_id(model_name),
         name=model_name,
@@ -156,6 +180,16 @@ def _flagship_model(row: dict[str, str], document: RawDocument) -> ModelPricing 
             **({"max_input_tokens": long_context_min - 1} if has_long_context_rate else {}),
         },
     )
+
+
+def _cell(cells: dict[str, str], names: tuple[str, ...]) -> str | None:
+    # Column headings drift between page revisions (for example the cache-write
+    # columns gained explicit 30m/12h TTLs); the first accepted heading wins.
+    for name in names:
+        value = cells.get(name)
+        if value is not None:
+            return value
+    return None
 
 
 def _short_long_price(
