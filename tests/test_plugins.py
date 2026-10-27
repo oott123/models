@@ -356,14 +356,14 @@ def test_zhipu_fixture_parse(tmp_path: Path) -> None:
 
 def test_kimi_fixture_parse(tmp_path: Path) -> None:
     document = RawDocument(
-        url="https://platform.kimi.com/docs/pricing/chat.md",
-        content=Path("tests/fixtures/kimi/chat.md").read_text(encoding="utf-8"),
+        url="https://platform.kimi.com/docs/pricing/chat",
+        content=Path("tests/fixtures/kimi/pricing-chat.html").read_text(encoding="utf-8"),
         retrieved_at=datetime.now(UTC),
     )
 
     provider = KimiPlugin().parse([document], _context(tmp_path))
 
-    assert len(provider.models) == 4
+    assert len(provider.models) == 6
 
     k3 = next(model for model in provider.models if model.id == "kimi-k3")
     assert k3.name == "kimi-k3"
@@ -379,6 +379,16 @@ def test_kimi_fixture_parse(tmp_path: Path) -> None:
     assert k3.prices.output is not None
     assert k3.prices.output.price == 100
     assert k3.metadata["context_window_tokens"] == 1048576
+
+    k31_pro = next(model for model in provider.models if model.id == "kimi-k3-1-pro")
+    assert k31_pro.name == "kimi-k3.1-pro"
+    assert k31_pro.prices.input is not None
+    assert k31_pro.prices.input.price == Decimal("13.00")
+    assert k31_pro.prices.cache_read is not None
+    assert k31_pro.prices.cache_read.price == Decimal("1.30")
+    assert k31_pro.prices.output is not None
+    assert k31_pro.prices.output.price == Decimal("68.00")
+    assert k31_pro.metadata["context_window_tokens"] == 1048576
 
     k26 = next(model for model in provider.models if model.id == "kimi-k2-6")
     assert k26.name == "kimi-k2.6"
@@ -567,7 +577,7 @@ def test_stepfun_fixture_parse(tmp_path: Path) -> None:
     assert preview.prices.input is not None
     assert preview.prices.input.price == 7
     assert preview.prices.cache_read is not None
-    assert preview.prices.cache_read.price == Decimal("0.35")
+    assert preview.prices.cache_read.price == Decimal("0.70")
     assert preview.prices.output is not None
     assert preview.prices.output.price == 20
 
@@ -589,7 +599,10 @@ def test_stepfun_fixture_parse(tmp_path: Path) -> None:
 
     model_ids = {model.id for model in provider.models}
     assert "step-audio-r1-1" not in model_ids
+    # Speech synthesis, recognition and image models bill per character, hour or
+    # image, so only the token-priced tables are exported.
     assert "step-tts-2" not in model_ids
+    assert "step-asr" not in model_ids
     assert "step-1x-medium" not in model_ids
 
 
@@ -637,40 +650,45 @@ def test_siliconflow_fixture_parse(tmp_path: Path) -> None:
 
 
 def test_minimax_fixture_parse_text_models_only(tmp_path: Path) -> None:
-    content = Path("tests/fixtures/minimax/pricing-paygo.md").read_text(encoding="utf-8")
+    content = Path("tests/fixtures/minimax/pricing-overview.md").read_text(encoding="utf-8")
     document = RawDocument(
-        url="https://platform.minimaxi.com/docs/guides/pricing-paygo.md",
+        url="https://platform.minimaxi.com/docs/pricing/overview.md",
         content=content,
         retrieved_at=datetime.now(UTC),
     )
 
     provider = MinimaxPlugin().parse([document], _context(tmp_path))
 
-    m27 = next(model for model in provider.models if model.id == "minimax-m2-7")
-    assert m27.name == "MiniMax-M2.7"
-    assert m27.currency == "CNY"
-    assert m27.prices.input is not None
-    assert m27.prices.input.price == Decimal("2.1")
-    assert m27.prices.output is not None
-    assert m27.prices.output.price == Decimal("8.4")
-    assert m27.prices.cache_read is not None
-    assert m27.prices.cache_read.price == Decimal("0.42")
-    assert m27.prices.cache_write is not None
-    assert m27.prices.cache_write.price == Decimal("2.625")
+    flash = next(model for model in provider.models if model.id == "minimax-m3-1-flash")
+    assert flash.name == "MiniMax-M3.1-Flash"
+    assert flash.currency == "CNY"
+    assert flash.prices.input is not None
+    assert flash.prices.input.type == "flat"
+    assert flash.prices.input.price == Decimal("1.00")
+    assert flash.prices.output is not None
+    assert flash.prices.output.price == Decimal("4.00")
+    assert flash.prices.cache_read is not None
+    assert flash.prices.cache_read.price == Decimal("0.10")
 
-    highspeed = next(model for model in provider.models if model.id == "minimax-m2-7-highspeed")
-    assert highspeed.prices.input is not None
-    assert highspeed.prices.input.price == Decimal("4.2")
-    assert highspeed.prices.output is not None
-    assert highspeed.prices.output.price == Decimal("16.8")
-    assert highspeed.prices.cache_read is not None
-    assert highspeed.prices.cache_read.price == Decimal("0.42")
-    assert highspeed.prices.cache_write is not None
-    assert highspeed.prices.cache_write.price == Decimal("2.625")
+    # M3 is listed once per input-length band, so it exports as input-token tiers.
+    m3 = next(model for model in provider.models if model.id == "minimax-m3")
+    assert m3.name == "MiniMax-M3"
+    assert m3.prices.input is not None
+    assert m3.prices.input.type == "tiered"
+    assert [(tier.min_input_tokens, tier.max_input_tokens) for tier in m3.prices.input.tiers] == [
+        (0, 512000),
+        (512001, None),
+    ]
+    assert [tier.price for tier in m3.prices.input.tiers] == [Decimal("2.10"), Decimal("4.20")]
+    assert m3.prices.cache_read is not None
+    assert [tier.price for tier in m3.prices.cache_read.tiers] == [Decimal("0.42"), Decimal("0.84")]
+    assert m3.prices.output is not None
+    assert [tier.price for tier in m3.prices.output.tiers] == [Decimal("8.40"), Decimal("16.80")]
 
     model_ids = {model.id for model in provider.models}
-    assert "minimax-m2-1" in model_ids
-    assert "minimax-m3" not in model_ids
+    # Only the standard service tier is exported; the 1.5x priority service is skipped.
+    assert len(provider.models) == 2
+    assert "minimax-m2-7" not in model_ids
     assert "m2-her" not in model_ids
     assert "speech-2-8-hd" not in model_ids
     assert "minimax-hailuo-2-3-fast" not in model_ids

@@ -1,14 +1,40 @@
 from __future__ import annotations
 
+import re
 from decimal import Decimal
 
 from models_pricing.core.fetch import RawDocument
 from models_pricing.core.normalize import normalize_model_id, parse_amount
 from models_pricing.core.plugin import PluginContext
-from models_pricing.core.schema import FlatPrice, ModelPricing, PriceSet, PricingSource, ProviderPricing
+from models_pricing.core.schema import (
+    FlatPrice,
+    ModelPricing,
+    PriceSet,
+    PriceTier,
+    PricingSource,
+    ProviderPricing,
+    TieredPrice,
+)
 from models_pricing.plugins._table import extract_html_or_markdown_tables
 
-PRICING_URL = "https://platform.minimaxi.com/docs/guides/pricing-paygo.md"
+PRICING_URL = "https://platform.minimaxi.com/docs/pricing/overview.md"
+
+_MODEL_COLUMN = "模型"
+
+# Language-model price columns, matched by header prefix because upstream appends
+# the billing unit to each title ("输入价格  元/百万 tokens").
+_PRICE_COLUMNS: tuple[tuple[str, str, str], ...] = (
+    ("输入价格", "input", "Input"),
+    ("输出价格", "output", "Output"),
+    ("缓存读取", "cache_read", "Cache Read"),
+    ("缓存写入", "cache_write", "Cache Write"),
+)
+_REQUIRED_COLUMNS = ("输入价格", "输出价格")
+
+# The page lists the standard service first, then a priority service billed at
+# 1.5x (enabled per-request via `service_tier`). The export carries one price per
+# model, so only the standard tier is published.
+_PRIORITY_MARKER = "**优先**"
 
 
 class Plugin:
@@ -20,7 +46,7 @@ class Plugin:
     ]
 
     def fetch(self, context: PluginContext) -> list[RawDocument]:
-        return [context.fetch.get_text(PRICING_URL, cache_key="minimax-pricing-paygo")]
+        return [context.fetch.get_text(PRICING_URL, cache_key="minimax-pricing-overview")]
 
     def parse(
         self,
@@ -28,12 +54,12 @@ class Plugin:
         context: PluginContext,
     ) -> ProviderPricing:
         document = documents[0]
-        tables = extract_html_or_markdown_tables(_text_section(document.content))
-        models: list[ModelPricing] = []
-        for table in tables:
+        models: dict[str, ModelPricing] = {}
+        for table in extract_html_or_markdown_tables(_language_section(document.content)):
             if not _is_text_pricing_table(table):
                 continue
-            models.extend(_models_from_table(table, document))
+            for model in _models_from_table(table, document):
+                models.setdefault(model.id, model)
 
         return ProviderPricing(
             id=self.provider_id,
@@ -47,74 +73,169 @@ class Plugin:
                 )
                 for source in self.sources
             ],
-            models=models,
+            models=list(models.values()),
         )
 
 
-def _text_section(content: str) -> str:
-    start = content.find("## 文本")
+def _language_section(content: str) -> str:
+    start = content.find("## 语言模型")
     if start == -1:
         return content
-    end = content.find("## 语音", start)
-    return content[start:end] if end != -1 else content[start:]
-
-
-def _is_text_pricing_table(table: list[dict[str, str]]) -> bool:
-    if not table:
-        return False
-    normalized_headers = {_normalize_header(header) for header in table[0]}
-    return {"模型", "输入价格", "输出价格", "缓存读取", "缓存写入"}.issubset(normalized_headers)
-
-
-def _models_from_table(table: list[dict[str, str]], document: RawDocument) -> list[ModelPricing]:
-    models: list[ModelPricing] = []
-    for row in table:
-        cells = {_normalize_header(header): value for header, value in row.items()}
-        model_name = _clean_model_name(cells.get("模型", ""))
-        if not model_name:
-            continue
-
-        prices = PriceSet(
-            input=_flat_price(cells.get("输入价格", ""), document, "Input"),
-            output=_flat_price(cells.get("输出价格", ""), document, "Output"),
-            cache_read=_flat_price(cells.get("缓存读取", ""), document, "Cache Read"),
-            cache_write=_flat_price(cells.get("缓存写入", ""), document, "Cache Write"),
-            cache_write_long=None,
-            implicit_cache_read=None,
-        )
-        models.append(
-            ModelPricing(
-                id=normalize_model_id(model_name),
-                name=model_name,
-                aliases=[],
-                currency="CNY",
-                prices=prices,
-                metadata={
-                    "source_model_name": model_name,
-                    "source_columns": row,
-                },
-            )
-        )
-    return models
+    end = content.find("## 视频", start)
+    section = content[start:end] if end != -1 else content[start:]
+    priority = section.find(_PRIORITY_MARKER)
+    if priority != -1:
+        section = section[:priority]
+    return section
 
 
 def _normalize_header(value: str) -> str:
     return value.replace("**", "").split("<br", 1)[0].strip()
 
 
-def _clean_model_name(value: str) -> str:
-    return value.replace("**", "").replace("`", "").strip()
+def _column_field(header: str) -> str | None:
+    normalized = _normalize_header(header)
+    for prefix, field, _ in _PRICE_COLUMNS:
+        if normalized.startswith(prefix):
+            return field
+    return None
 
 
-def _flat_price(value: str, document: RawDocument, label: str) -> FlatPrice | None:
-    stripped = value.strip()
+def _is_text_pricing_table(table: list[dict[str, str]]) -> bool:
+    if not table:
+        return False
+    headers = [_normalize_header(header) for header in table[0]]
+    if not any(header.startswith(_MODEL_COLUMN) for header in headers):
+        return False
+    return all(any(header.startswith(required) for header in headers) for required in _REQUIRED_COLUMNS)
+
+
+class _ParsedRow:
+    def __init__(
+        self,
+        *,
+        model_name: str,
+        bounds: tuple[int, int | None] | None,
+        prices: dict[str, Decimal],
+        source_row: dict[str, str],
+    ) -> None:
+        self.model_name = model_name
+        self.bounds = bounds
+        self.prices = prices
+        self.source_row = source_row
+
+
+def _models_from_table(table: list[dict[str, str]], document: RawDocument) -> list[ModelPricing]:
+    grouped: dict[str, list[_ParsedRow]] = {}
+    for row in table:
+        cells = {_normalize_header(header): value for header, value in row.items()}
+        model_name, bounds = _model_and_bounds(_model_cell(cells))
+        if not model_name:
+            continue
+
+        prices: dict[str, Decimal] = {}
+        for header, value in cells.items():
+            field = _column_field(header)
+            if field is None:
+                continue
+            price = _price_value(value)
+            if price is not None:
+                prices[field] = price
+        if not prices:
+            continue
+
+        grouped.setdefault(normalize_model_id(model_name), []).append(
+            _ParsedRow(model_name=model_name, bounds=bounds, prices=prices, source_row=row)
+        )
+
+    return [_model_from_rows(rows, document) for rows in grouped.values()]
+
+
+def _model_cell(cells: dict[str, str]) -> str:
+    for header, value in cells.items():
+        if header.startswith(_MODEL_COLUMN):
+            return value
+    return ""
+
+
+def _model_and_bounds(value: str) -> tuple[str, tuple[int, int | None] | None]:
+    cleaned = value.replace("**", "").replace("`", "").replace("永久五折", "").replace("\\*", "*").strip()
+    name_match = re.match(r"([A-Za-z0-9][A-Za-z0-9._-]*)", cleaned)
+    if not name_match:
+        return "", None
+    name = name_match.group(1)
+    bounds_match = re.search(r"([<>≤≥]=?)\s*(\d+)\s*k", cleaned[name_match.end() :], flags=re.I)
+    if not bounds_match:
+        return name, None
+    limit = int(bounds_match.group(2)) * 1000
+    if bounds_match.group(1)[0] in "<≤":
+        return name, (0, limit)
+    return name, (limit + 1, None)
+
+
+def _price_value(value: str) -> Decimal | None:
+    # Discounted cells keep the struck-through list price, e.g. "~~4.20~~ 2.10".
+    stripped = re.sub(r"~~.*?~~", "", value).strip()
     if not stripped or stripped in {"-", "—", "——", "N/A"}:
         return None
-    price = parse_amount(stripped)
-    return FlatPrice(
-        price=price,
+    return parse_amount(stripped)
+
+
+def _model_from_rows(rows: list[_ParsedRow], document: RawDocument) -> ModelPricing:
+    model_name = rows[0].model_name
+    metadata: dict[str, object] = {
+        "source_model_name": model_name,
+        "source_rows": [row.source_row for row in rows],
+    }
+
+    prices = PriceSet()
+    for prefix, field, label in _PRICE_COLUMNS:
+        priced = [(row.bounds, row.prices[field]) for row in rows if field in row.prices]
+        if not priced:
+            continue
+        setattr(prices, field, _price_field(priced, document, label))
+
+    bounds = rows[0].bounds
+    if bounds is not None:
+        metadata["input_tokens_min"] = bounds[0]
+        metadata["input_tokens_max"] = bounds[1]
+
+    return ModelPricing(
+        id=normalize_model_id(model_name),
+        name=model_name,
+        aliases=[],
+        currency="CNY",
+        prices=prices,
+        metadata=metadata,
+    )
+
+
+def _price_field(
+    priced: list[tuple[tuple[int, int | None] | None, Decimal]],
+    document: RawDocument,
+    label: str,
+) -> FlatPrice | TieredPrice:
+    if len(priced) == 1 and priced[0][0] is None:
+        price = priced[0][1]
+        return FlatPrice(
+            price=price,
+            source_url=document.url,
+            source_retrieved_at=document.retrieved_at,
+            source_effective_date=None,
+            source_text=f"{label}: {price} 元 / 1M tokens",
+        )
+    return TieredPrice(
         source_url=document.url,
         source_retrieved_at=document.retrieved_at,
         source_effective_date=None,
-        source_text=f"{label}: {price} 元 / 1M tokens",
+        source_text=f"{label}: MiniMax input-length tiers",
+        basis="input_tokens",
+        tiers=[
+            PriceTier(
+                min_input_tokens=(bounds or (0, None))[0],
+                max_input_tokens=(bounds or (0, None))[1],
+                price=price,
+            )
+            for bounds, price in priced
+        ],
     )

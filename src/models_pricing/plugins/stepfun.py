@@ -82,6 +82,9 @@ class _ParsedRow:
 _HEADER_PUNCTUATION = str.maketrans({"（": "(", "）": ")"})
 
 
+_MODEL_COLUMNS = ("模型", "Model ID")
+
+
 def _normalize_header(value: str) -> str:
     return " ".join(value.translate(_HEADER_PUNCTUATION).split())
 
@@ -96,20 +99,27 @@ def _is_token_pricing_table(table: list[dict[str, str]]) -> bool:
     if not table:
         return False
     headers = set(table[0])
+    if not headers & set(_MODEL_COLUMNS):
+        return False
     return {
-        "模型",
-        "计费单位",
         "输入价格(缓存未命中)",
         "输入价格(缓存命中)",
         "输出价格",
     }.issubset(headers)
 
 
+def _model_cell(row: dict[str, str]) -> str:
+    for column in _MODEL_COLUMNS:
+        if column in row:
+            return row[column]
+    return ""
+
+
 def _models_from_table(table: list[dict[str, str]], document: RawDocument) -> list[ModelPricing]:
     grouped: dict[str, list[_ParsedRow]] = {}
     for row in table:
-        model_name = _model_name(row["模型"])
-        if not model_name or row.get("计费单位", "").strip().lower() != "1m tokens":
+        model_name = _model_name(_model_cell(row))
+        if not model_name:
             continue
         prices = (
             _token_price(row["输入价格(缓存未命中)"]),
@@ -139,7 +149,7 @@ def _model_name(value: str) -> str:
 
 def _token_price(value: str) -> Decimal | None:
     normalized = value.strip()
-    if not normalized or normalized in {"-", "限免中", "限时免费", "免费"}:
+    if not normalized or normalized in {"-", "—", "——", "N/A", "限免中", "限时免费", "免费"}:
         return None
     return parse_amount(normalized)
 

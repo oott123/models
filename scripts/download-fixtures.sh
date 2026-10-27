@@ -61,14 +61,21 @@ curl -L --fail --compressed \
   "https://platform.stepfun.com/docs/zh/guides/pricing/details.md"
 
 mkdir -p "$ROOT_DIR/tests/fixtures/kimi"
+# Kimi's Markdown export (`pricing/chat.md`) renders every pricing DocTable as an
+# empty <table> shell; the row data only survives in the page's React Server
+# Components payload, so the HTML page is the fixture source.
 curl -L --fail --compressed \
-  -o "$ROOT_DIR/tests/fixtures/kimi/chat.md" \
-  "https://platform.kimi.com/docs/pricing/chat.md"
+  -H "User-Agent: models-pricing/0.1 (+https://github.com/)" \
+  -H "Accept: text/html,application/json,text/plain;q=0.9,*/*;q=0.8" \
+  -o "$ROOT_DIR/tests/fixtures/kimi/pricing-chat.html" \
+  "https://platform.kimi.com/docs/pricing/chat"
 
 mkdir -p "$ROOT_DIR/tests/fixtures/minimax"
+# MiniMax merged the former pay-as-you-go page into the pricing overview, and
+# dropped the retired M2.x line from it.
 curl -L --fail --compressed \
-  -o "$ROOT_DIR/tests/fixtures/minimax/pricing-paygo.md" \
-  "https://platform.minimaxi.com/docs/guides/pricing-paygo.md"
+  -o "$ROOT_DIR/tests/fixtures/minimax/pricing-overview.md" \
+  "https://platform.minimaxi.com/docs/pricing/overview.md"
 
 # Xiaomi's docs server content-negotiates on the CLI fetch headers; plain
 # curl gets an SPA shell without pricing tables. pricing.md is a frozen
