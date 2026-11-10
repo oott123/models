@@ -36,15 +36,16 @@ curl -L --fail --compressed \
   -o "$ROOT_DIR/tests/fixtures/google/pricing.html" \
   "https://ai.google.dev/gemini-api/docs/pricing"
 
-# The Cursor pricing table is rendered from a MODELS array embedded in one of
+# The Cursor pricing table is rendered from a model array embedded in one of
 # the site's JavaScript chunks; the chunk filename is hashed per deploy, so
-# discover it from the pricing page HTML.
+# discover it from the pricing page HTML. The exporting module is minified, so
+# the chunk is identified by the shape of the array's first entry.
 mkdir -p "$ROOT_DIR/tests/fixtures/cursor"
 CURSOR_PAGE="$(curl -L --fail --compressed "https://cursor.com/docs/models-and-pricing")"
 CURSOR_CHUNK_FOUND=""
 for src in $(printf '%s' "$CURSOR_PAGE" | grep -o 'src="/[^"?]*\.js' | sed 's/^src="//' | awk '!seen[$0]++'); do
   chunk="$(curl -L --fail --compressed "https://cursor.com${src}")"
-  if printf '%s' "$chunk" | grep -q '"MODELS",0,\['; then
+  if printf '%s' "$chunk" | grep -q '\[{id:"[^"]*",slug:"[^"]*",'; then
     printf '%s' "$chunk" > "$ROOT_DIR/tests/fixtures/cursor/models-chunk.js"
     CURSOR_CHUNK_FOUND=1
     break

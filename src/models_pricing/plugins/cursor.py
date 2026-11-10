@@ -12,16 +12,18 @@ from models_pricing.core.schema import FlatPrice, ModelPricing, PriceSet, Pricin
 
 PRICING_URL = "https://cursor.com/docs/models-and-pricing"
 
-# The docs page renders its pricing tables from a MODELS array embedded in one of
+# The docs page renders its pricing tables from a model array embedded in one of
 # the site JavaScript chunks; the Markdown export mirrors the same data but omits
-# the first-party models (Composer, Grok, Auto Cost). cursor.com serves Markdown
-# instead of HTML to non-browser user agents, so this plugin fetches the page with
-# a browser-like Accept header (without text/plain) to reach the HTML page.
+# the first-party models (Composer, Grok). cursor.com serves Markdown instead of
+# HTML to non-browser user agents, so this plugin fetches the page with a
+# browser-like Accept header (without text/plain) to reach the HTML page.
 _FETCH_HEADERS = {
     "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/150.0.0.0 Safari/537.36",
     "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
 }
-_MODELS_MARKER = '"MODELS",0,['
+# The minifier renames the export that carries the array, so it is located by the
+# shape of its first entry instead of by name.
+_MODELS_ARRAY_PATTERN = re.compile(r'\[\{id:"[^"]+",slug:"[^"]+",')
 _CHUNK_SRC_PATTERN = re.compile(r'src="(?P<src>/[^"?]+\.js)(?:\?[^"]*)?"')
 _UNQUOTED_KEY_PATTERN = re.compile(r"(?P<prefix>[{,])(?P<key>[A-Za-z_$][\w$]*):")
 
@@ -44,7 +46,7 @@ class Plugin:
                 headers=headers,
                 cache_key=f"cursor-chunk-{chunk_url.rsplit('/', 1)[-1]}",
             )
-            if _MODELS_MARKER in chunk.content:
+            if _MODELS_ARRAY_PATTERN.search(chunk.content):
                 documents.append(chunk)
                 return documents
         raise FetchError("could not find Cursor pricing data chunk")
@@ -55,7 +57,7 @@ class Plugin:
         context: PluginContext,
     ) -> ProviderPricing:
         document = next(
-            (doc for doc in documents if _MODELS_MARKER in doc.content),
+            (doc for doc in documents if _MODELS_ARRAY_PATTERN.search(doc.content)),
             None,
         )
         if document is None:
@@ -96,8 +98,10 @@ def _chunk_urls(content: str) -> list[str]:
 
 
 def _parse_models_array(content: str) -> list[dict[str, Any]]:
-    anchor = content.find(_MODELS_MARKER)
-    array_start = content.find("[", anchor)
+    match = _MODELS_ARRAY_PATTERN.search(content)
+    if match is None:
+        raise ValueError("could not find the Cursor models array")
+    array_start = match.start()
     array_end = _match_bracket(content, array_start)
     literal = content[array_start : array_end + 1]
 
@@ -180,10 +184,11 @@ def _models_from_sub_rows(entry: dict[str, Any], document: RawDocument) -> list[
     for sub_row in entry.get("subRows") or []:
         if "uncachedInput" not in sub_row and "output" not in sub_row:
             continue
+        name = sub_row.get("displayName") or f'{entry["name"]} ({sub_row["name"]})'
         combined = {
             **entry,
             **sub_row,
-            "name": f'{entry["name"]} ({sub_row["name"]})',
+            "name": name,
             "hidden": entry.get("hidden", False),
         }
         combined.pop("subRows", None)

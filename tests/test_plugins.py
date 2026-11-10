@@ -877,6 +877,13 @@ def test_cursor_fixture_parse(tmp_path: Path) -> None:
     assert grok_fast.prices.output.price == Decimal("18")
     assert grok_fast.prices.cache_read.price == Decimal("1")
 
+    # Sub-rows with their own display name win over the generated one.
+    grok_long = next(model for model in provider.models if model.id == "grok-4-7-long")
+    assert grok_long.name == "Grok 4.7 500k"
+    assert grok_long.prices.input.price == Decimal("4")
+    assert grok_long.prices.output.price == Decimal("12")
+    assert grok_long.prices.cache_read.price == Decimal("1")
+
     opus = next(model for model in provider.models if model.id == "claude-opus-4-8")
     assert opus.metadata["hidden"] is True
     assert opus.prices.input.price == Decimal("5")
@@ -891,10 +898,6 @@ def test_cursor_fixture_parse(tmp_path: Path) -> None:
 
     # Sub-rows without token pricing (e.g. Thinking variants) are not exported.
     assert "claude-opus-4-8-thinking" not in {model.id for model in provider.models}
-
-    auto_cost = next(model for model in provider.models if model.id == "auto-cost")
-    assert auto_cost.prices.input.price == Decimal("1.25")
-    assert auto_cost.prices.output.price == Decimal("6")
 
 
 def test_xai_fixture_parse(tmp_path: Path) -> None:
