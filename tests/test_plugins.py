@@ -142,7 +142,7 @@ def test_deepseek_fixture_parse(tmp_path: Path) -> None:
     flash = next(model for model in provider.models if model.id == "deepseek-flash")
     assert flash.name == "deepseek-flash"
     assert flash.currency == "CNY"
-    assert flash.metadata["model_version"] == "DeepSeek-V4.1-Flash"
+    assert flash.metadata["model_version"] == "DeepSeek-V4.1-Flash-1017"
     assert flash.metadata["context_length"] == "1M"
     # The page lists peak (高峰时段) and off-peak (空闲时段) prices; the peak
     # price is the nominal one and must win over the halved off-peak figure.
@@ -184,8 +184,8 @@ def test_anthropic_fixture_parse(tmp_path: Path) -> None:
     assert model.prices.cache_write_long is not None
     assert model.prices.cache_write_long.price == 6
 
-    opus41 = next(model for model in provider.models if model.id == "claude-opus-4-1-retired-except-on-bedrock-and-google-cloud")
-    assert opus41.name == "Claude Opus 4.1 (retired, except on Bedrock and Google Cloud)"
+    opus41 = next(model for model in provider.models if model.id == "claude-opus-4-1-retired-except-on-claude-models-on-google-cloud-google-managed-and-bedrock")
+    assert opus41.name == "Claude Opus 4.1 (retired, except on Claude Models on Google Cloud (Google managed) and Bedrock)"
     assert "markdown" not in opus41.name.lower()
     assert opus41.metadata["deprecated"] is True
 
@@ -295,9 +295,9 @@ def test_anthropic_fetch_pair_keeps_cache_pricing(tmp_path: Path) -> None:
 
 
 def test_zhipu_fixture_parse(tmp_path: Path) -> None:
-    content = Path("tests/fixtures/zhipu/app.js").read_text(encoding="utf-8")
+    content = Path("tests/fixtures/zhipu/pricing.md").read_text(encoding="utf-8")
     document = RawDocument(
-        url="https://bigmodel.cn/js/app.test.js",
+        url="https://docs.bigmodel.cn/cn/guide/start/pricing.md",
         content=content,
         retrieved_at=datetime.now(UTC),
     )
@@ -357,8 +357,8 @@ def test_zhipu_fixture_parse(tmp_path: Path) -> None:
     assert glm52.prices.cache_read.type == "flat"
     assert glm52.prices.cache_read.price == 2
 
-    # GLM-5.3-Flash price cells carry two values under a "5折限时两周" badge:
-    # [promotional, list]. The list (原价) price must win.
+    # A row whose 上下文 cell names a context window (not a 输入/输出 token
+    # range) is a flat price, not a boundless tier.
     flash = next(model for model in provider.models if model.id == "glm-5-3-flash")
     assert flash.name == "GLM-5.3-Flash"
     assert flash.prices.input is not None
@@ -485,7 +485,7 @@ def test_xiaomi_current_fixture_parse(tmp_path: Path) -> None:
 
     provider = XiaomiPlugin().parse([document], _context(tmp_path))
 
-    pro = next(model for model in provider.models if model.id == "mimo-v2-5-pro")
+    pro = next(model for model in provider.models if model.id == "mimo-v2-6-pro")
     assert pro.prices.input is not None
     assert pro.prices.input.type == "flat"
     assert pro.prices.input.price == 3
@@ -495,12 +495,11 @@ def test_xiaomi_current_fixture_parse(tmp_path: Path) -> None:
     assert pro.prices.output.price == 6
     assert pro.metadata["overseas_pricing"]["prices_per_1m_tokens"]["input"][0]["price"] == Decimal("0.435")
 
-    # `mimo-v2.6-pro` shares its Real-time API row with `mimo-v2.5-pro` (rowspan cell).
-    pro_26 = next(model for model in provider.models if model.id == "mimo-v2-6-pro")
-    assert pro_26.prices.input is not None
-    assert pro_26.prices.input.price == 3
-    assert pro_26.prices.output is not None
-    assert pro_26.prices.output.price == 6
+    flash = next(model for model in provider.models if model.id == "mimo-v2-6-flash")
+    assert flash.prices.input is not None
+    assert flash.prices.input.price == 1
+    assert flash.prices.output is not None
+    assert flash.prices.output.price == 2
 
     ultraspeed = next(model for model in provider.models if model.id == "mimo-v2-6-pro-ultraspeed")
     assert ultraspeed.prices.input is not None
@@ -510,9 +509,8 @@ def test_xiaomi_current_fixture_parse(tmp_path: Path) -> None:
     assert ultraspeed.prices.output is not None
     assert ultraspeed.prices.output.price == 60
 
+    # The page retired the v2.5 line; only the v2.6 models carry prices.
     assert {model.id for model in provider.models} == {
-        "mimo-v2-5",
-        "mimo-v2-5-pro",
         "mimo-v2-6-flash",
         "mimo-v2-6-pro",
         "mimo-v2-6-pro-ultraspeed",
@@ -530,8 +528,8 @@ def test_vercel_fixture_parse(tmp_path: Path) -> None:
 
     provider = VercelPlugin().parse([document], _context(tmp_path))
 
-    claude = next(model for model in provider.models if model.id == "anthropic/claude-sonnet-4")
-    assert claude.name == "Claude Sonnet 4"
+    claude = next(model for model in provider.models if model.id == "anthropic/claude-sonnet-4.5")
+    assert claude.name == "Claude Sonnet 4.5"
     assert claude.prices.input is not None
     assert claude.prices.input.type == "tiered"
     assert claude.prices.input.basis == "input_tokens"
@@ -554,7 +552,7 @@ def test_vercel_fixture_parse(tmp_path: Path) -> None:
     assert flat.prices.output is not None
     assert flat.prices.output.price == Decimal("0.24")
 
-    fallback = next(model for model in provider.models if model.id == "xai/grok-4.20-non-reasoning-beta")
+    fallback = next(model for model in provider.models if model.id == "spacexai/grok-4.20-non-reasoning-beta")
     assert fallback.prices.cache_read is not None
     assert fallback.prices.cache_read.type == "tiered"
     assert fallback.prices.cache_read.tiers[0].max_input_tokens == 200000
@@ -772,28 +770,21 @@ def test_zenmux_fixture_parse_prefixes_and_tiers(tmp_path: Path) -> None:
     assert sonnet5.prices.cache_write.price == Decimal("2.5")
     assert sonnet5.prices.cache_write_long.price == Decimal("4")
 
-    hy3 = next(model for model in provider.models if model.id == "hy3-preview")
-    assert hy3.name == "hy3-preview"
+    hy3 = next(model for model in provider.models if model.id == "hy3")
+    assert hy3.name == "hy3"
     assert hy3.prices.input is not None
-    assert hy3.prices.input.type == "tiered"
-    assert hy3.prices.input.basis == "input_tokens"
-    assert [tier.price for tier in hy3.prices.input.tiers] == [
-        Decimal("0.172"),
-        Decimal("0.229"),
-        Decimal("0.286"),
-    ]
-    assert hy3.prices.input.tiers[0].max_input_tokens == 15999
-    assert hy3.prices.input.tiers[1].min_input_tokens == 16000
-    assert hy3.prices.input.tiers[2].min_input_tokens == 32000
-    assert hy3.prices.input.tiers[2].max_input_tokens is None
+    assert hy3.prices.input.type == "flat"
+    assert hy3.prices.input.price == Decimal("0.147")
+    assert hy3.prices.output is not None
+    assert hy3.prices.output.price == Decimal("0.589")
 
-    qwen = next(model for model in provider.models if model.id == "qwen3-max")
+    qwen = next(model for model in provider.models if model.id == "qwen3-6-plus")
     assert qwen.prices.cache_read is not None
     assert qwen.prices.cache_read.type == "tiered"
     assert qwen.prices.implicit_cache_read is not None
     assert qwen.prices.implicit_cache_read.type == "tiered"
-    assert qwen.prices.cache_read.tiers[0].price == Decimal("0.12")
-    assert qwen.prices.implicit_cache_read.tiers[0].price == Decimal("0.24")
+    assert qwen.prices.cache_read.tiers[0].price == Decimal("0.05")
+    assert qwen.prices.implicit_cache_read.tiers[0].price == Decimal("0.1")
 
     doubao_code = next(model for model in provider.models if model.id == "doubao-seed-code")
     assert doubao_code.prices.input is not None
@@ -911,6 +902,8 @@ def test_xai_fixture_parse(tmp_path: Path) -> None:
 
     assert provider.id == "xai"
     assert {model.id for model in provider.models} == {
+        "grok-4-7",
+        "grok-4-6",
         "grok-4-5",
         "grok-4-3",
         "grok-4-20-0309-reasoning",
@@ -942,8 +935,8 @@ def test_xai_fixture_parse(tmp_path: Path) -> None:
 
 def test_google_fixture_parse(tmp_path: Path) -> None:
     document = RawDocument(
-        url="https://ai.google.dev/gemini-api/docs/pricing",
-        content=Path("tests/fixtures/google/pricing.html").read_text(encoding="utf-8"),
+        url="https://ai.google.dev/gemini-api/docs/pricing.md.txt",
+        content=Path("tests/fixtures/google/pricing.md").read_text(encoding="utf-8"),
         retrieved_at=datetime.now(UTC),
     )
 
@@ -951,7 +944,15 @@ def test_google_fixture_parse(tmp_path: Path) -> None:
 
     assert provider.id == "google"
     assert provider.sources[0].retrieved_at == document.retrieved_at
-    assert "gemini-4-argon" in {model.id for model in provider.models}
+
+    # Each model family section names its models as inline-code links; sections
+    # without a Standard pricing table (Lyria, Gemma, the tools/agents pages)
+    # must be skipped.
+    model_ids = {model.id for model in provider.models}
+    assert {"gemini-4-carbon", "gemini-4-argon", "gemini-4-hydrogen"} <= model_ids
+    assert "lyria-3-clip-preview" not in model_ids
+    assert "gemma-4" not in model_ids
+    assert "pricing-for-tools" not in model_ids
 
     argon = next(model for model in provider.models if model.id == "gemini-4-argon")
     assert argon.name == "Gemini 4 Argon"
@@ -962,6 +963,9 @@ def test_google_fixture_parse(tmp_path: Path) -> None:
     assert argon.prices.output.price == Decimal("10.00")
     assert argon.prices.cache_read is not None
     assert argon.prices.cache_read.price == Decimal("0.10")
+
+    # A section naming several models applies its table to all of them.
+    assert "gemini-3.8-live-extended-thinking" in model_ids
 
     # Prompt-length tiers include a second row written without the trailing
     # "tokens" ("$15.00, prompts > 200k"); it must not be dropped.

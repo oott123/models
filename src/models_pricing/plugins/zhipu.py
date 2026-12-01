@@ -4,7 +4,7 @@ import re
 from decimal import Decimal
 
 from models_pricing.core.fetch import RawDocument
-from models_pricing.core.normalize import normalize_model_id, normalize_price_per_1m_tokens, parse_amount
+from models_pricing.core.normalize import normalize_model_id, parse_amount
 from models_pricing.core.plugin import PluginContext
 from models_pricing.core.schema import (
     FlatPrice,
@@ -15,9 +15,25 @@ from models_pricing.core.schema import (
     ProviderPricing,
     TieredPrice,
 )
+from models_pricing.plugins._table import extract_html_or_markdown_tables
 
-PRICING_PAGE_URL = "https://bigmodel.cn/pricing"
-APP_SCRIPT_PATTERN = re.compile(r'src="(?P<src>[^"]*/js/app\.[^"]+\.js)"')
+PRICING_URL = "https://docs.bigmodel.cn/cn/guide/start/pricing.md"
+
+_MODEL_COLUMN = "模型名称"
+
+# Token-priced tables (text and vision models) split input and output rates;
+# tables for image/video/speech/embedding models bill per request, character or
+# minute and carry a single 单价 column, so they are skipped.
+_PRICE_COLUMNS: tuple[tuple[str, str, str], ...] = (
+    ("输入单价", "input", "Input"),
+    ("输出单价", "output", "Output"),
+    ("缓存命中", "cache_read", "Cache Hit"),
+)
+_REQUIRED_COLUMNS = ("输入单价", "输出单价")
+_CONTEXT_COLUMN = "上下文"
+
+# Cells that price nothing per token, or price no such service at all.
+_UNPRICED_VALUES = {"", "-", "—", "——", "免费", "限时免费", "不支持", "n/a"}
 
 
 class Plugin:
@@ -25,13 +41,11 @@ class Plugin:
     provider_name = "Zhipu AI"
     homepage = "https://bigmodel.cn"
     sources = [
-        PricingSource(url=PRICING_PAGE_URL, description="Zhipu AI pricing page app bundle"),
+        PricingSource(url=PRICING_URL, description="Zhipu AI API pricing documentation"),
     ]
 
     def fetch(self, context: PluginContext) -> list[RawDocument]:
-        page = context.fetch.get_text(PRICING_PAGE_URL, cache_key="zhipu-pricing-page")
-        app = context.fetch.get_text(_app_script_url(page.content), cache_key="zhipu-pricing-app")
-        return [app]
+        return [context.fetch.get_text(PRICING_URL, cache_key="zhipu-pricing")]
 
     def parse(
         self,
@@ -39,6 +53,16 @@ class Plugin:
         context: PluginContext,
     ) -> ProviderPricing:
         document = documents[0]
+        grouped: dict[str, list[_ParsedRow]] = {}
+        for table in extract_html_or_markdown_tables(document.content):
+            if not _is_token_pricing_table(table):
+                continue
+            for row in _table_rows(table):
+                parsed = _parse_row(row)
+                if parsed is None:
+                    continue
+                grouped.setdefault(normalize_model_id(parsed.model_name), []).append(parsed)
+
         return ProviderPricing(
             id=self.provider_id,
             name=self.provider_name,
@@ -51,158 +75,153 @@ class Plugin:
                 )
                 for source in self.sources
             ],
-            models=_parse_flagship_models(document),
+            models=[_model_from_rows(rows, document) for rows in grouped.values()],
         )
 
 
-def _app_script_url(content: str) -> str:
-    match = APP_SCRIPT_PATTERN.search(content)
-    if not match:
-        return "https://bigmodel.cn/js/app.js"
-    src = match.group("src")
-    if src.startswith("//"):
-        return "https:" + src
-    if src.startswith("http"):
-        return src
-    return "https://bigmodel.cn" + src
+class _ParsedRow:
+    def __init__(
+        self,
+        *,
+        model_name: str,
+        context: str,
+        prices: dict[str, Decimal],
+        source_row: dict[str, str],
+    ) -> None:
+        self.model_name = model_name
+        self.context = context
+        self.prices = prices
+        self.source_row = source_row
 
 
-def _parse_flagship_models(document: RawDocument) -> list[ModelPricing]:
-    block_match = re.search(r"newModel:\{.*?model:\[(?P<sections>.*?)\]\}\}", document.content, flags=re.S)
-    if not block_match:
-        return []
-
-    models: list[ModelPricing] = []
-    for section in re.finditer(
-        # modelList is followed by the section's closing "}" and then either
-        # ",{modelName:" (another section) or the end of the block's model
-        # array (whose closing "]" is consumed by the outer block pattern), so
-        # the lookahead must accept both shapes. Value arrays inside a row are
-        # never followed by "}", so only the modelList closer can be "}$" or
-        # "},{modelName:".
-        r'modelName:"(?P<category>[^"]+)".*?modelList:\[(?P<rows>.*?)\](?=},{modelName:|\}$)',
-        block_match.group("sections"),
-        flags=re.S,
-    ):
-        category = section.group("category")
-        grouped = _group_rows_by_model(_parse_flagship_rows(section.group("rows")))
-        for name, rows in grouped.items():
-            input_price = _price(rows, "inPrice", document, "Input")
-            output_price = _price(rows, "outPrice", document, "Output")
-            cache_read = _price(rows, "hit", document, "Cache Hit")
-            cache_write = _flat_price(str(rows[0].get("storage", "")), document, "Cache Storage")
-            if input_price is None and output_price is None and cache_read is None:
-                continue
-
-            models.append(
-                ModelPricing(
-                    id=normalize_model_id(name),
-                    name=name,
-                    aliases=[],
-                    currency="CNY",
-                    prices=PriceSet(
-                        input=input_price,
-                        output=output_price,
-                        cache_read=cache_read,
-                        cache_write=cache_write,
-                        cache_write_long=None,
-                        implicit_cache_read=None,
-                    ),
-                    metadata={
-                        "source_model_name": name,
-                        "category": category,
-                        "source_format": "pricing_page_app_bundle",
-                        "source_rows": rows,
-                    },
-                )
-            )
-    return models
+def _normalize_header(value: str) -> str:
+    return value.replace("**", "").split("<br", 1)[0].strip()
 
 
-def _group_rows_by_model(rows: list[dict[str, object]]) -> dict[str, list[dict[str, object]]]:
-    current_name = ""
-    grouped: dict[str, list[dict[str, object]]] = {}
-    for row in rows:
-        name = row.get("name")
-        if isinstance(name, str) and name:
-            current_name = name
-        if current_name:
-            grouped.setdefault(current_name, []).append(row)
-    return grouped
+def _column_field(header: str) -> str | None:
+    normalized = _normalize_header(header)
+    for prefix, field, _ in _PRICE_COLUMNS:
+        if normalized.startswith(prefix):
+            return field
+    return None
 
 
-def _parse_flagship_rows(content: str) -> list[dict[str, object]]:
-    rows: list[dict[str, object]] = []
-    for row_match in re.finditer(r"\{(?P<row>.*?)(?=\},\{|\}$)", content, flags=re.S):
-        row_text = row_match.group("row")
-        row: dict[str, object] = {"name": _string_field(row_text, "name")}
-        for key in ("upDownText", "inPrice", "outPrice", "hit"):
-            row[key] = _array_field(row_text, key)
-        for key in ("storage", "decode", "input_model1", "input_model2", "intro"):
-            value = _string_field(row_text, key)
-            if value:
-                row[key] = value
-        rows.append(row)
-    return rows
+def _is_token_pricing_table(table: list[dict[str, str]]) -> bool:
+    if not table:
+        return False
+    headers = [_normalize_header(header) for header in table[0]]
+    if not any(header.startswith(_MODEL_COLUMN) for header in headers):
+        return False
+    return all(any(header.startswith(required) for header in headers) for required in _REQUIRED_COLUMNS)
 
 
-def _price(
-    rows: list[dict[str, object]],
-    price_key: str,
+def _table_rows(table: list[dict[str, str]]) -> list[dict[str, str]]:
+    normalized: list[dict[str, str]] = []
+    for row in table:
+        normalized.append({_normalize_header(header): value for header, value in row.items()})
+    return normalized
+
+
+def _parse_row(row: dict[str, str]) -> _ParsedRow | None:
+    model_name = ""
+    for header, value in row.items():
+        if header.startswith(_MODEL_COLUMN):
+            model_name = value.replace("**", "").replace("`", "").strip()
+            break
+    if not model_name:
+        return None
+
+    prices: dict[str, Decimal] = {}
+    for header, value in row.items():
+        field = _column_field(header)
+        if field is None:
+            continue
+        price = _price_value(value)
+        if price is not None:
+            prices[field] = price
+    if not prices:
+        return None
+
+    context = ""
+    for header, value in row.items():
+        if header.startswith(_CONTEXT_COLUMN):
+            context = value.strip()
+            break
+    return _ParsedRow(model_name=model_name, context=context, prices=prices, source_row=row)
+
+
+def _price_value(value: str) -> Decimal | None:
+    stripped = value.replace("**", "").strip()
+    if stripped.lower() in _UNPRICED_VALUES:
+        return None
+    match = re.search(r"\d+(?:\.\d+)?", stripped)
+    if match is None:
+        return None
+    return parse_amount(match.group(0))
+
+
+def _model_from_rows(rows: list[_ParsedRow], document: RawDocument) -> ModelPricing:
+    model_name = rows[0].model_name
+    prices = PriceSet()
+    for prefix, field, label in _PRICE_COLUMNS:
+        priced: list[tuple[tuple[int, int | None, int | None, int | None] | None, Decimal]] = [
+            (_context_bounds(row.context), row.prices[field]) for row in rows if field in row.prices
+        ]
+        if not priced:
+            continue
+        setattr(prices, field, _price_field(priced, document, label))
+
+    return ModelPricing(
+        id=normalize_model_id(model_name),
+        name=model_name,
+        aliases=[],
+        currency="CNY",
+        prices=prices,
+        metadata={
+            "source_model_name": model_name,
+            "source_rows": [row.source_row for row in rows],
+        },
+    )
+
+
+def _price_field(
+    priced: list[tuple[tuple[int, int | None, int | None, int | None] | None, Decimal]],
     document: RawDocument,
     label: str,
-) -> TieredPrice | FlatPrice | None:
-    tiers: list[PriceTier] = []
-    for index, row in enumerate(rows):
-        values = row.get(price_key)
-        # Price cells may carry two values (e.g. ["0.4元","0.8元"] under a
-        # "5折限时两周" badge): the first is the promotional price, the last
-        # the list price, which the page renders struck-through. Report the
-        # list price.
-        price_text = values[-1] if isinstance(values, list) and values else None
-        if not isinstance(price_text, str) or not _is_supported_token_price(price_text):
-            continue
-        input_min, input_max = _token_bounds(row.get("upDownText"), "输入")
-        output_min, output_max = _token_bounds(row.get("upDownText"), "输出")
-        if (input_min, input_max, output_min, output_max) == (None, None, None, None):
-            # Rows whose upDownText carries no 输入/输出 range (e.g. GLM-5.2's
-            # context-window marker) are flat prices; mark them as an
-            # unbounded input tier so single-tier models collapse to FlatPrice.
-            input_min = 0
-        tiers.append(
-            PriceTier(
-                min_input_tokens=input_min,
-                max_input_tokens=input_max,
-                min_output_tokens=output_min,
-                max_output_tokens=output_max,
-                price=_normalized_amount(price_text),
-            )
-        )
-
-    if not tiers:
-        return None
-    basis = _tier_basis(tiers)
-    if len(tiers) == 1 and _is_unbounded_input_tier(tiers[0]):
+) -> FlatPrice | TieredPrice:
+    if len(priced) == 1 and priced[0][0] is None:
+        price = priced[0][1]
         return FlatPrice(
-            price=tiers[0].price,
+            price=price,
             source_url=document.url,
             source_retrieved_at=document.retrieved_at,
             source_effective_date=None,
-            source_text=f"{label}: {tiers[0].price} 元 / 百万tokens",
+            source_text=f"{label}: {price} 元 / 百万tokens",
         )
+
+    basis = _tier_basis([bounds for bounds, _ in priced])
     return TieredPrice(
         source_url=document.url,
         source_retrieved_at=document.retrieved_at,
         source_effective_date=None,
-        source_text=f"{label}: flagship tiered pricing table",
+        source_text=f"{label}: token-range tiers",
         basis=basis,
-        tiers=tiers,
+        tiers=[
+            PriceTier(
+                min_input_tokens=(bounds or (0, None, None, None))[0],
+                max_input_tokens=(bounds or (0, None, None, None))[1],
+                min_output_tokens=(bounds or (0, None, None, None))[2],
+                max_output_tokens=(bounds or (0, None, None, None))[3],
+                price=price,
+            )
+            for bounds, price in priced
+        ],
     )
 
 
-def _tier_basis(tiers: list[PriceTier]) -> str:
-    has_input = any(tier.min_input_tokens is not None for tier in tiers)
-    has_output = any(tier.min_output_tokens is not None for tier in tiers)
+def _tier_basis(bounds_list: list[tuple[int, int | None, int | None, int | None] | None]) -> str:
+    has_input = any(bounds is not None and bounds[0] is not None for bounds in bounds_list)
+    has_output = any(bounds is not None and bounds[2] is not None for bounds in bounds_list)
     if has_input and has_output:
         return "input_output_tokens"
     if has_output:
@@ -210,73 +229,46 @@ def _tier_basis(tiers: list[PriceTier]) -> str:
     return "input_tokens"
 
 
-def _is_unbounded_input_tier(tier: PriceTier) -> bool:
-    return (
-        tier.min_input_tokens == 0
-        and tier.max_input_tokens is None
-        and tier.min_output_tokens is None
-        and tier.max_output_tokens is None
-    )
+def _context_bounds(context: str) -> tuple[int, int | None, int | None, int | None] | None:
+    """Token bounds for one row, read from its context cell.
 
-
-def _flat_price(value: str, document: RawDocument, label: str) -> FlatPrice | None:
-    stripped = value.strip()
-    if not _is_supported_token_price(stripped):
+    The cell packs an input and an output range, e.g.
+    "输入 [0, 32K)，输出 [0, 0.2K)" or "输入长度 ≥32K". A bare context window
+    ("1M", "128K") is a flat price, reported as no bounds.
+    """
+    input_min, input_max = _range(context, "输入")
+    output_min, output_max = _range(context, "输出")
+    if (input_min, input_max, output_min, output_max) == (None, None, None, None):
         return None
-    return FlatPrice(
-        price=_normalized_amount(stripped),
-        source_url=document.url,
-        source_retrieved_at=document.retrieved_at,
-        source_effective_date=None,
-        source_text=f"{label}: {stripped}",
-    )
+    return input_min, input_max, output_min, output_max
 
 
-def _token_bounds(value: object, label: str) -> tuple[int | None, int | None]:
-    texts = value if isinstance(value, list) else []
-    for text in texts:
-        if not isinstance(text, str):
-            continue
-        match = re.search(
-            rf"{re.escape(label)}长度\s*\[\s*(\d+(?:\.\d+)?)\s*,\s*(\d+(?:\.\d+)?)\s*\)",
-            text,
-        )
-        if match:
-            return _k_tokens_to_tokens(match.group(1)), _k_tokens_to_tokens(match.group(2)) - 1
-        match = re.search(rf"{re.escape(label)}长度\s*\[\s*(\d+(?:\.\d+)?)\s*\+\s*\)", text)
-        if match:
-            return _k_tokens_to_tokens(match.group(1)), None
-        if label == "输入":
-            match = re.fullmatch(r"(\d+(?:\.\d+)?)K", text.strip(), flags=re.I)
-            if match:
-                return 0, _k_tokens_to_tokens(match.group(1)) - 1
+def _range(text: str, label: str) -> tuple[int | None, int | None]:
+    segment = _label_segment(text, label)
+    if segment is None:
+        return None, None
+    closed = re.search(r"\[\s*(\d+(?:\.\d+)?)\s*([kK]?)\s*,\s*(\d+(?:\.\d+)?)\s*([kK]?)\s*\)", segment)
+    if closed:
+        return _tokens(closed.group(1), closed.group(2)), _tokens(closed.group(3), closed.group(4)) - 1
+    open_ended = re.search(r"[≥>=]{1,2}\s*(\d+(?:\.\d+)?)\s*([kK]?)", segment)
+    if open_ended:
+        return _tokens(open_ended.group(1), open_ended.group(2)), None
     return None, None
 
 
-def _string_field(content: str, key: str) -> str:
-    match = re.search(rf'{re.escape(key)}:"(?P<value>[^"]*)"', content)
-    return match.group("value") if match else ""
+def _tokens(value: str, scale: str) -> int:
+    amount = Decimal(value) * (Decimal("1000") if scale else Decimal("1"))
+    return int(amount)
 
 
-def _array_field(content: str, key: str) -> list[str]:
-    match = re.search(rf'{re.escape(key)}:\[(?P<values>[^\]]*)\]', content)
-    if not match:
-        return []
-    return re.findall(r'"([^"]*)"', match.group("values"))
-
-
-def _is_supported_token_price(value: str) -> bool:
-    normalized = value.lower().replace(" ", "")
-    if normalized in {"", "free", "免费", "notsupported", "不支持", "限时免费"}:
-        return False
-    return "token" in normalized or "元" in normalized
-
-
-def _normalized_amount(value: str) -> Decimal:
-    normalized = value.replace("元", "CNY").replace("¥", "CNY")
-    normalized = normalized.replace("百万", "1M").replace("千", "1K")
-    return normalize_price_per_1m_tokens(parse_amount(normalized), normalized)
-
-
-def _k_tokens_to_tokens(value: str) -> int:
-    return int(Decimal(value) * Decimal("1000"))
+def _label_segment(text: str, label: str) -> str | None:
+    normalized = text.replace("\\", "")
+    start = normalized.find(label)
+    if start == -1:
+        return None
+    end = len(normalized)
+    for other in ("输入", "输出"):
+        index = normalized.find(other, start + len(label))
+        if index != -1:
+            end = min(end, index)
+    return normalized[start:end]

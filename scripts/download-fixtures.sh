@@ -26,15 +26,14 @@ curl -L --fail --compressed \
   -o "$ROOT_DIR/tests/fixtures/xai/models.md" \
   "https://docs.x.ai/developers/models.md"
 
-# The Gemini pricing page's own Markdown export (pricing.md.txt) lags the HTML:
-# at the time of writing it omitted gemini-4-argon and several other models, so
-# the HTML page is the fixture source.
+# The Gemini pricing page is served by Google AI Studio, which publishes the
+# page content as a Markdown export; the `.md.txt` suffix returns that Markdown
+# for any Accept header. The HTML shell at the same URL carries no pricing
+# tables, so the Markdown export is the fixture source.
 mkdir -p "$ROOT_DIR/tests/fixtures/google"
 curl -L --fail --compressed \
-  -H "User-Agent: models-pricing/0.1 (+https://github.com/)" \
-  -H "Accept: text/html,application/json,text/plain;q=0.9,*/*;q=0.8" \
-  -o "$ROOT_DIR/tests/fixtures/google/pricing.html" \
-  "https://ai.google.dev/gemini-api/docs/pricing"
+  -o "$ROOT_DIR/tests/fixtures/google/pricing.md" \
+  "https://ai.google.dev/gemini-api/docs/pricing.md.txt"
 
 # The Cursor pricing table is rendered from a model array embedded in one of
 # the site's JavaScript chunks; the chunk filename is hashed per deploy, so
@@ -93,18 +92,11 @@ curl -L --fail --compressed \
   -o "$ROOT_DIR/tests/fixtures/zenmux/listByFilter.json" \
   "https://zenmux.ai/api/frontend/model/listByFilter"
 
-# Zhipu embeds pricing data in the site JS bundle referenced by the pricing
-# page; extract the current bundle URL like APP_SCRIPT_PATTERN in
-# src/models_pricing/plugins/zhipu.py does.
+# Zhipu publishes API pricing as a Markdown page on its docs site; the pricing
+# site page loads the same data through an authenticated API, so the docs
+# Markdown export is the fixture source.
 mkdir -p "$ROOT_DIR/tests/fixtures/zhipu"
-zhipu_page="$(curl -L --fail --compressed "https://bigmodel.cn/pricing")"
-zhipu_src="$(printf '%s' "$zhipu_page" | grep -oE 'src="[^"]*/js/app\.[^"]+\.js"' | head -n 1 | sed 's/^src="//; s/"$//')"
-case "$zhipu_src" in
-  //*) zhipu_src="https:$zhipu_src" ;;
-  http*) ;;
-  /*) zhipu_src="https://bigmodel.cn$zhipu_src" ;;
-  *) echo "error: could not locate Zhipu app bundle URL on https://bigmodel.cn/pricing" >&2; exit 1 ;;
-esac
 curl -L --fail --compressed \
-  -o "$ROOT_DIR/tests/fixtures/zhipu/app.js" \
-  "$zhipu_src"
+  -H "User-Agent: models-pricing/0.1 (+https://github.com/)" \
+  -o "$ROOT_DIR/tests/fixtures/zhipu/pricing.md" \
+  "https://docs.bigmodel.cn/cn/guide/start/pricing.md"

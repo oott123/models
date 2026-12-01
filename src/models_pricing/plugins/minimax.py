@@ -33,8 +33,9 @@ _REQUIRED_COLUMNS = ("输入价格", "输出价格")
 
 # The page lists the standard service first, then a priority service billed at
 # 1.5x (enabled per-request via `service_tier`). The export carries one price per
-# model, so only the standard tier is published.
-_PRIORITY_MARKER = "**优先**"
+# model, so only the standard tier is published. The service headings appear as
+# tab markers ("[tab] 标准" / "[tab] 优先") and may be blockquoted.
+_PRIORITY_MARKER = re.compile(r"^\s*(?:>\s?)*\[tab\]\s*优先", re.M)
 
 
 class Plugin:
@@ -83,9 +84,9 @@ def _language_section(content: str) -> str:
         return content
     end = content.find("## 视频", start)
     section = content[start:end] if end != -1 else content[start:]
-    priority = section.find(_PRIORITY_MARKER)
-    if priority != -1:
-        section = section[:priority]
+    priority = _PRIORITY_MARKER.search(section)
+    if priority is not None:
+        section = section[: priority.start()]
     return section
 
 

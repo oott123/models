@@ -6,6 +6,10 @@
 
 | Model | Context | Input / 1M tokens | Cached input / 1M tokens | Output / 1M tokens |
 | --- | --- | --- | --- | --- |
+| grok-4.7 (< 200k prompt tokens) | 500k | $2.00 | $0.50 | $6.00 |
+| grok-4.7 (≥ 200k prompt tokens) | 500k | $4.00 | $1.00 | $12.00 |
+| grok-4.6 (< 200k prompt tokens) | 500k | $2.00 | $0.50 | $6.00 |
+| grok-4.6 (≥ 200k prompt tokens) | 500k | $4.00 | $1.00 | $12.00 |
 | grok-4.5 (< 200k prompt tokens) | 500k | $2.00 | $0.30 | $6.00 |
 | grok-4.5 (≥ 200k prompt tokens) | 500k | $4.00 | $0.60 | $12.00 |
 | grok-4.3 (< 200k prompt tokens) | 1M | $1.25 | $0.20 | $2.50 |
@@ -21,35 +25,36 @@
 
 *Prices shown per million tokens. Models listed with two rows use long context pricing: requests whose prompt reaches the listed token threshold are billed at the higher rate for all tokens in the request.*
 
-### Imagine Pricing
+### Image & Video Pricing
 
 | Model | Cost |
 | --- | --- |
 | grok-imagine-image | $0.02 / image |
-| grok-imagine-image-quality | $0.05 / image |
-| grok-imagine-video-1.5 | $0.080 / sec |
+| grok-imagine-image-2.0 | $0.04 / image |
 | grok-imagine-video | $0.050 / sec |
+| grok-imagine-video-1.5 | $0.080 / sec |
+| grok-imagine-video-1.5-lite | $0.020 / sec |
 
 ### Voice Pricing
 
 | Mode | Cost |
 | --- | --- |
-| Speech to Speech (grok-voice-think-fast-1.0) | $0.05 / min ($3.00 / hr) audio<br />$0.004 / text input |
-| Speech to Speech (grok-voice-think-fast-2.0) | $0.08 / min ($4.80 / hr) audio<br />$0.004 / text input |
+| Speech to Speech (grok-voice-2.0) — Deprecated | $0.08 / min ($4.80 / hr)<br />$0.004 / text input |
+| Speech to Speech (grok-voice-3.0) | $0.08 / min ($4.80 / hr)<br />$0.004 / text input |
 | Speech to Text | $0.10 / hr (REST), $0.20 / hr (Streaming) |
 | Text to Speech | $15.00 / 1M chars |
 
 ## Which model should I choose?
 
-Your choice depends on your use case. We have dedicated models and APIs for audio, image, and video capabilities. For everything else, including code, use Grok 4.5. It is the most intelligent and fastest model we’ve built.
+Your choice depends on your use case. We have dedicated models and APIs for audio, image, and video capabilities. For everything else, including code, use Grok 4.7. It is the most capable model we’ve built.
 
-Code: [Grok 4.5](/developers/models/grok-4.5)
+Code: [Grok 4.7](/developers/models/grok-4.7)
 
-Chat: [Grok 4.5](/developers/models/grok-4.5)
+Chat: [Grok 4.7](/developers/models/grok-4.7)
 
-Images: [Grok Imagine API](/developers/models/grok-imagine-image-quality)
+Images: [Image 2.0](/developers/models/grok-imagine-image-2.0)
 
-Videos: [Grok Imagine API](/developers/models/grok-imagine-video)
+Videos: [Video 1.5](/developers/models/grok-imagine-video-1.5)
 
 Voice: [Grok Voice API](/developers/model-capabilities/audio/voice)
 
@@ -66,10 +71,14 @@ Voice: [Grok Voice API](/developers/model-capabilities/audio/voice)
   * Maximum number of images: No limit
   * Supported image file types: `jpg/jpeg` or `png`.
   * Any image/text input order is accepted (e.g. text prompt can precede image prompt)
+* **Batch API**
+  * Not every model accepts [Batch API](/developers/advanced-api-usage/batch-api) requests. See Details on each model page.
+* **Encrypted reasoning**
+  * On the [Responses API](/developers/rest-api-reference/inference/responses#create-new-response), `grok-4.7` always returns `reasoning.encrypted_content`, even when `include` does not list it. See [Encrypted reasoning content](/developers/model-capabilities/text/reasoning#encrypted-reasoning-content).
 
 > [!NOTE]
 >
-> The knowledge cut-off date of Grok 4.5 is February 1, 2026.
+> The knowledge cut-off date of Grok 4.7 is May 2026.
 
 ## Model Aliases
 

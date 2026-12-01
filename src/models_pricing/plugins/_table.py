@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import re
+
 from models_pricing.core.html import extract_tables
 
 
@@ -10,7 +12,7 @@ def extract_html_or_markdown_tables(content: str) -> list[list[dict[str, str]]]:
 
 
 def _extract_markdown_tables(content: str) -> list[list[dict[str, str]]]:
-    lines = [line.strip() for line in content.splitlines()]
+    lines = [_strip_blockquote(line) for line in content.splitlines()]
     tables: list[list[dict[str, str]]] = []
     index = 0
     while index < len(lines):
@@ -30,6 +32,12 @@ def _extract_markdown_tables(content: str) -> list[list[dict[str, str]]]:
         if rows:
             tables.append(rows)
     return tables
+
+
+def _strip_blockquote(line: str) -> str:
+    # Docs generators indent accordion/tab bodies as blockquotes, so a pricing
+    # table inside one arrives prefixed with ">" on every line.
+    return re.sub(r"^\s*(?:>\s?)+", "", line).strip()
 
 
 def _is_table_line(line: str) -> bool:
