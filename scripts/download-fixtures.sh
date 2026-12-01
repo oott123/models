@@ -67,25 +67,14 @@ for slug in gemini-4-carbon gemini-2.5-flash; do
     "https://ai.google.dev/gemini-api/docs/models/${slug}.md.txt"
 done
 
-# The Cursor pricing table is rendered from a model array embedded in one of
-# the site's JavaScript chunks; the chunk filename is hashed per deploy, so
-# discover it from the pricing page HTML. The exporting module is minified, so
-# the chunk is identified by the shape of the array's first entry.
+# cursor.com serves Markdown to non-browser user agents; the server-rendered
+# HTML pricing tables need a browser-like User-Agent and Accept header.
 mkdir -p "$ROOT_DIR/tests/fixtures/cursor"
-CURSOR_PAGE="$(curl -L --fail --compressed "https://cursor.com/docs/models-and-pricing")"
-CURSOR_CHUNK_FOUND=""
-for src in $(printf '%s' "$CURSOR_PAGE" | grep -o 'src="/[^"?]*\.js' | sed 's/^src="//' | awk '!seen[$0]++'); do
-  chunk="$(curl -L --fail --compressed "https://cursor.com${src}")"
-  if printf '%s' "$chunk" | grep -q '\[{id:"[^"]*",slug:"[^"]*",'; then
-    printf '%s' "$chunk" > "$ROOT_DIR/tests/fixtures/cursor/models-chunk.js"
-    CURSOR_CHUNK_FOUND=1
-    break
-  fi
-done
-if [ -z "$CURSOR_CHUNK_FOUND" ]; then
-  echo "error: could not find Cursor pricing data chunk" >&2
-  exit 1
-fi
+curl -L --fail --compressed \
+  -H "User-Agent: Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/150.0.0.0 Safari/537.36" \
+  -H "Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8" \
+  -o "$ROOT_DIR/tests/fixtures/cursor/pricing.html" \
+  "https://cursor.com/docs/models-and-pricing"
 
 mkdir -p "$ROOT_DIR/tests/fixtures/stepfun"
 curl -L --fail --compressed \

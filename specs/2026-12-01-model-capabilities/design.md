@@ -24,13 +24,13 @@
 
 - `max_input_tokens` 只在来源单独给出最大输入时填写，不从上下文推导。目前只有 OpenAI 详情页、Google 旧版详情页和部分 models.dev 条目会给出。
 - `max_output_tokens` 取普通同步请求的上限。Google 的长输出模式（long decode）上限、Cursor 的 Max Mode 上下文这类需要额外开关的数值不采用。
-- `input_modalities` 表示该平台接受的完整输入模态列表。来源只说明“是否支持图片”时，只有当该平台的输入面只有文本和图片两种（DeepSeek、Cursor），插件才填写这一项。
+- `input_modalities` 表示该平台接受的完整输入模态列表。来源只说明“是否支持图片”时，只有当该平台的输入面只有文本和图片两种（DeepSeek），插件才填写这一项。
 
 schema 版本从 `1.0` 升到 `1.1`。
 
 现在散落在 `metadata` 里的同类信息改为写入新字段，并从 `metadata` 删除。涉及的 key 有：
 
-- `context_window_tokens`（kimi、cursor、xai、zenmux）
+- `context_window_tokens`（kimi、cursor、xai、zenmux；cursor 页面改版后不再提供这项数据）
 - `context_window`、`max_tokens`（vercel）
 - `context_length`、`max_completion_tokens`、`input_modalities`、`output_modalities`、`context_window`、`max_output`（orcarouter）
 
@@ -38,7 +38,7 @@ schema 版本从 `1.0` 升到 `1.1`。
 
 `core/normalize.py` 新增以下函数：
 
-- `parse_token_count(text)`：把 `1,048,576`、`200K`、`200k`、`1M`、`1.5M`、`384K tokens` 这类写法解析成整数。`K` 按 1,000 计，`M` 按 1,000,000 计，不当作 1024 的倍数。无法解析时抛出 `ValueError`。Cursor 和 xAI 插件里各自的 token 数解析函数改为调用它。
+- `parse_token_count(text)`：把 `1,048,576`、`200K`、`200k`、`1M`、`1.5M`、`384K tokens` 这类写法解析成整数。`K` 按 1,000 计，`M` 按 1,000,000 计，不当作 1024 的倍数。无法解析时抛出 `ValueError`。xAI 插件里原有的 token 数解析函数改为调用它。
 - `modality_list(values)`：把已经映射成 `Modality` 的值去重，并按规定顺序排序。
 - `map_modalities(values, vocabulary)`：按插件传入的映射表把来源用词转换为 `Modality`，再交给 `modality_list` 处理。
 - `optional_token_count(value)`：用于 JSON 接口的数值字段，`null` 和 0 记为 `None`，正整数原样返回，其他值抛出 `ValueError`。
@@ -58,7 +58,7 @@ schema 版本从 `1.0` 升到 `1.1`。
 | vercel | 现有 `/v1/models`：`context_window`、`max_tokens`、`modalities.input` | ✓ | | ✓ | ✓ |
 | zenmux | 现有 `listByFilter`：`context_length`、`max_completion_tokens`、`input_modalities`（逗号分隔） | ✓ | | ✓ | ✓ |
 | orcarouter | 现有价格列表：`context_length`、`max_completion_tokens`、`input_modalities`。有详情接口文档时，详情的 `context_window`、`max_output` 覆盖列表值 | ✓ | | ✓ | ✓ |
-| cursor | 现有 JS chunk：`contextWindow`、`supportsImage` | ✓ | | | ✓ |
+| cursor | 现有定价页已改为服务端渲染的 HTML 表格，不再提供上下文和图片支持；全部由 models.dev 按原厂补齐 | | | | |
 | deepseek | 现有定价页：“上下文长度”“输出长度”“图像理解”三行 | ✓ | | ✓ | ✓ |
 | kimi | 现有定价页里已经在解析的上下文窗口 | ✓ | | | |
 | xiaomi | 新增 `https://platform.xiaomimimo.com/api/v1/models`：`context_length`、`max_output_length`、`architecture.input_modalities` | ✓ | | ✓ | ✓ |
@@ -108,9 +108,8 @@ schema 版本从 `1.0` 升到 `1.1`。
   - “输出长度”取“最大”后面的数值。
   - “图像理解”行的“支持 / 不支持”对应 `["text", "image"]` / `["text"]`。
 - **cursor**：
-  - `contextWindow` 是 `"-"` 时，上下文为 `None`。
-  - `supportsImage` 为真时输入模态是 `["text", "image"]`，否则是 `["text"]`。
-  - `maxContextWindow` 不采用。
+  - 定价页改版后，模型数据不再放在 JS chunk 的数组里，而是直接渲染为 “Included models”“Model pricing”“Older models” 三张 HTML 表格。插件改为解析这些表格，模型 id 由显示名称经 `normalize_model_id` 得到（如 `Claude Opus 4.7 (fast mode)` → `claude-opus-4-7-fast-mode`）。
+  - 页面不再提供上下文、图片支持等能力数据，插件不填写能力字段。
 - **siliconflow**：
   - 把页面里所有 `self.__next_f.push([1, "..."])` 片段的字符串解码后拼接，定位 `"models":[` 数组并按 JSON 解析。
   - 按 `modelName` 经 `normalize_model_id` 后与定价模型匹配。

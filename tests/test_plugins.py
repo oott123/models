@@ -1048,37 +1048,34 @@ def test_zenmux_ignores_unsupported_pricing_dimensions(tmp_path: Path) -> None:
 def test_cursor_fixture_parse(tmp_path: Path) -> None:
     page = RawDocument(
         url="https://cursor.com/docs/models-and-pricing",
-        content="<html><head></head><body>pricing</body></html>",
-        retrieved_at=datetime.now(UTC),
-    )
-    chunk = RawDocument(
-        url="https://cursor.com/docs-static/_next/static/chunks/models-chunk.js",
-        content=Path("tests/fixtures/cursor/models-chunk.js").read_text(encoding="utf-8"),
+        content=Path("tests/fixtures/cursor/pricing.html").read_text(encoding="utf-8"),
         retrieved_at=datetime.now(UTC),
     )
 
-    provider = CursorPlugin().parse([page, chunk], _context(tmp_path))
+    provider = CursorPlugin().parse([page], _context(tmp_path))
 
     assert provider.id == "cursor"
+    model_ids = {model.id for model in provider.models}
+    # The plan comparison table on the same page is not a model table.
+    assert not {"free", "plus", "premium"} & model_ids
 
     composer = next(model for model in provider.models if model.id == "composer-2-5")
     assert composer.name == "Composer 2.5"
     assert composer.currency == "USD"
-    assert composer.metadata["source_provider"] == "Cursor"
-    assert composer.metadata["hidden"] is False
-    assert composer.limits.context_tokens == 200000
+    assert composer.metadata["source_provider"] == "SpaceXSI"
+    assert composer.metadata["source_section"] == "Included models"
+    assert composer.metadata["us_data_residency"] is True
     assert composer.prices.input is not None
     assert composer.prices.input.price == Decimal("0.5")
     assert composer.prices.output is not None
     assert composer.prices.output.price == Decimal("2.5")
     assert composer.prices.cache_read is not None
     assert composer.prices.cache_read.price == Decimal("0.2")
+    # "-" marks a price Cursor does not charge separately.
     assert composer.prices.cache_write is None
-
-    grok = next(model for model in provider.models if model.id == "grok-4-5")
-    assert grok.prices.input.price == Decimal("2")
-    assert grok.prices.output.price == Decimal("6")
-    assert grok.prices.cache_read.price == Decimal("0.5")
+    # Cursor no longer publishes limits or image support; models.dev fills them.
+    assert composer.limits.context_tokens is None
+    assert composer.input_modalities is None
 
     grok_fast = next(model for model in provider.models if model.id == "grok-4-5-fast")
     assert grok_fast.name == "Grok 4.5 (Fast)"
@@ -1086,34 +1083,22 @@ def test_cursor_fixture_parse(tmp_path: Path) -> None:
     assert grok_fast.prices.output.price == Decimal("18")
     assert grok_fast.prices.cache_read.price == Decimal("1")
 
-    # Sub-rows with their own display name win over the generated one.
-    grok_long = next(model for model in provider.models if model.id == "grok-4-7-long")
-    assert grok_long.name == "Grok 4.7 500k"
-    assert grok_long.prices.input.price == Decimal("4")
-    assert grok_long.prices.output.price == Decimal("12")
-    assert grok_long.prices.cache_read.price == Decimal("1")
+    gemini = next(model for model in provider.models if model.id == "gemini-3-1-pro")
+    assert gemini.metadata["source_section"] == "Model pricing"
+    assert gemini.metadata["us_data_residency"] is False
 
     opus = next(model for model in provider.models if model.id == "claude-opus-4-8")
-    assert opus.metadata["hidden"] is True
+    assert opus.metadata["source_section"] == "Older models"
+    assert "us_data_residency" not in opus.metadata
     assert opus.prices.input.price == Decimal("5")
     assert opus.prices.cache_write.price == Decimal("6.25")
     assert opus.prices.cache_read.price == Decimal("0.5")
     assert opus.prices.output.price == Decimal("25")
 
-    opus_fast = next(model for model in provider.models if model.id == "claude-opus-4-8-fast")
-    assert opus_fast.name == "Claude Opus 4.8 (Fast Mode)"
-    assert opus_fast.prices.input.price == Decimal("10")
-    assert opus_fast.prices.output.price == Decimal("50")
-
-    # Sub-rows without token pricing (e.g. Thinking variants) are not exported.
-    assert "claude-opus-4-8-thinking" not in {model.id for model in provider.models}
-
-    glm53 = next(model for model in provider.models if model.id == "glm-5-3")
-    assert glm53.input_modalities == ["text"]
-    assert composer.input_modalities == ["text", "image"]
-
-    sonnet_1m = next(model for model in provider.models if model.id == "claude-4-sonnet-1m")
-    assert sonnet_1m.limits.context_tokens is None
+    opus_fast = next(model for model in provider.models if model.id == "claude-opus-4-7-fast-mode")
+    assert opus_fast.name == "Claude Opus 4.7 (fast mode)"
+    assert opus_fast.prices.input.price == Decimal("30")
+    assert opus_fast.prices.output.price == Decimal("150")
 
 
 def test_xai_fixture_parse(tmp_path: Path) -> None:
