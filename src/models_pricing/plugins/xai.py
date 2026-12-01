@@ -3,13 +3,24 @@ from __future__ import annotations
 import re
 from decimal import Decimal
 
-from models_pricing.core.fetch import RawDocument
-from models_pricing.core.normalize import normalize_model_id, parse_amount
+from models_pricing.core.fetch import FetchError, RawDocument
+from models_pricing.core.normalize import map_modalities, normalize_model_id, parse_amount, parse_token_count
 from models_pricing.core.plugin import PluginContext
-from models_pricing.core.schema import FlatPrice, ModelPricing, PriceSet, PriceTier, PricingSource, ProviderPricing, TieredPrice
+from models_pricing.core.schema import (
+    FlatPrice,
+    Modality,
+    ModelLimits,
+    ModelPricing,
+    PriceSet,
+    PriceTier,
+    PricingSource,
+    ProviderPricing,
+    TieredPrice,
+)
 from models_pricing.plugins._table import extract_html_or_markdown_tables
 
 MODELS_URL = "https://docs.x.ai/developers/models.md"
+MODEL_PAGE_URL_PREFIX = "https://docs.x.ai/developers/models/"
 
 _MISSING_VALUES = {"", "-", "—", "N/A"}
 
@@ -18,6 +29,10 @@ _CONDITION_PATTERN = re.compile(
     r"(?P<op><|<=|≥|>=|≤|>)\s*(?P<amount>[\d,]+)\s*(?P<scale>[kKmM]?)\s*prompt tokens",
     flags=re.I,
 )
+_MODEL_NAME_LINE = re.compile(r"^- \*\*Model name:\*\* `(?P<name>[^`]+)`$", flags=re.M)
+_MODALITIES_LINE = re.compile(r"^- \*\*Modalities:\*\* (?P<input>.+?) → .+$", flags=re.M)
+_CONTEXT_WINDOW_LINE = re.compile(r"^- \*\*Context window:\*\* (?P<value>.+)$", flags=re.M)
+_MODALITIES: dict[str, Modality] = {"text": "text", "image": "image", "video": "video", "audio": "audio"}
 _PRICE_COLUMNS = {
     "input / 1m tokens": ("input", "Input"),
     "cached input / 1m tokens": ("cache_read", "Cached Input"),
@@ -29,12 +44,27 @@ class Plugin:
     provider_id = "xai"
     provider_name = "xAI"
     homepage = "https://x.ai"
+    models_dev_providers: tuple[str, ...] = ("xai",)
     sources = [
         PricingSource(url=MODELS_URL, description="xAI models documentation"),
+        PricingSource(url=MODEL_PAGE_URL_PREFIX, description="xAI per-model documentation pages"),
     ]
 
     def fetch(self, context: PluginContext) -> list[RawDocument]:
-        return [context.fetch.get_text(MODELS_URL, cache_key="xai-models")]
+        document = context.fetch.get_text(MODELS_URL, cache_key="xai-models")
+        pages: list[RawDocument] = []
+        for name in _text_model_names(document):
+            try:
+                pages.append(
+                    context.fetch.get_text(f"{MODEL_PAGE_URL_PREFIX}{name}.md", cache_key=f"xai-model-{name}")
+                )
+            except FetchError as exc:
+                # Not every priced model has a docs page (grok-build-0.1 has
+                # none); such models keep no official limits. Any other
+                # failure still fails the plugin.
+                if exc.status_code != 404:
+                    raise
+        return [document, *pages]
 
     def parse(
         self,
@@ -42,16 +72,12 @@ class Plugin:
         context: PluginContext,
     ) -> ProviderPricing:
         document = documents[0]
+        details = _model_details(documents[1:])
         models: list[ModelPricing] = []
-        for table in extract_html_or_markdown_tables(document.content):
-            headers = {_normalize_header(header) for row in table for header in row}
-            if "model" not in headers or not (set(_PRICE_COLUMNS) & headers):
-                continue
-            for group in _group_model_rows(table):
-                model = _model_from_group(group, document)
-                if model is not None:
-                    models.append(model)
-            break
+        for group in _group_model_rows(_text_pricing_table(document)):
+            model = _model_from_group(group, document, details)
+            if model is not None:
+                models.append(model)
 
         return ProviderPricing(
             id=self.provider_id,
@@ -67,6 +93,33 @@ class Plugin:
             ],
             models=models,
         )
+
+
+def _text_pricing_table(document: RawDocument) -> list[dict[str, str]]:
+    for table in extract_html_or_markdown_tables(document.content):
+        headers = {_normalize_header(header) for row in table for header in row}
+        if "model" in headers and set(_PRICE_COLUMNS) & headers:
+            return table
+    return []
+
+
+def _text_model_names(document: RawDocument) -> list[str]:
+    return [group[0][0] for group in _group_model_rows(_text_pricing_table(document))]
+
+
+def _model_details(documents: list[RawDocument]) -> dict[str, tuple[ModelLimits, list[Modality]]]:
+    details: dict[str, tuple[ModelLimits, list[Modality]]] = {}
+    for document in documents:
+        name = _MODEL_NAME_LINE.search(document.content)
+        modalities = _MODALITIES_LINE.search(document.content)
+        context_window = _CONTEXT_WINDOW_LINE.search(document.content)
+        if name is None or modalities is None or context_window is None:
+            raise ValueError(f"xAI model page {document.url} lacks model name, modalities or context window")
+        details[name.group("name")] = (
+            ModelLimits(context_tokens=parse_token_count(context_window.group("value"))),
+            map_modalities(modalities.group("input").split(", "), _MODALITIES),
+        )
+    return details
 
 
 def _group_model_rows(table: list[dict[str, str]]) -> list[list[tuple[str, str | None, dict[str, str]]]]:
@@ -86,6 +139,7 @@ def _group_model_rows(table: list[dict[str, str]]) -> list[list[tuple[str, str |
 def _model_from_group(
     rows: list[tuple[str, str | None, dict[str, str]]],
     document: RawDocument,
+    details: dict[str, tuple[ModelLimits, list[Modality]]],
 ) -> ModelPricing | None:
     name = rows[0][0]
     parsed_kinds: dict[str, tuple[str, FlatPrice | TieredPrice | None]] = {}
@@ -95,9 +149,7 @@ def _model_from_group(
         return None
 
     metadata: dict[str, object] = {"source_model_name": name}
-    context_window = _parse_context_window(rows[0][2].get("context", ""))
-    if context_window is not None:
-        metadata["context_window_tokens"] = context_window
+    limits, input_modalities = details.get(name, (ModelLimits(), None))
 
     return ModelPricing(
         id=normalize_model_id(name),
@@ -112,6 +164,8 @@ def _model_from_group(
             cache_write_long=None,
             implicit_cache_read=None,
         ),
+        limits=limits,
+        input_modalities=input_modalities,
         metadata=metadata,
     )
 
@@ -185,14 +239,6 @@ def _condition_bounds(condition: str | None) -> tuple[int, int | None]:
     if op in {"<=", "≤"}:
         return 0, amount
     return amount + 1, None
-
-
-def _parse_context_window(value: str) -> int | None:
-    match = re.fullmatch(r"(?P<amount>\d+(?:\.\d+)?)\s*(?P<scale>[kKmM])", value.strip())
-    if not match:
-        return None
-    scale = 1_000 if match.group("scale").lower() == "k" else 1_000_000
-    return int(Decimal(match.group("amount")) * scale)
 
 
 def _amount(value: str | None) -> Decimal | None:

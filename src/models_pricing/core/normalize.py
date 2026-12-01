@@ -1,8 +1,11 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Iterable, Mapping
 from decimal import Decimal, InvalidOperation
 from datetime import UTC, datetime
+
+from models_pricing.core.schema import MODALITIES, Modality
 
 SYMBOL_CURRENCIES = {
     "$": "USD",
@@ -52,6 +55,48 @@ def normalize_price_per_1m_tokens(amount: Decimal, unit_text: str) -> Decimal:
     if re.search(r"per\s*token", normalized):
         return amount * Decimal("1000000")
     return amount
+
+
+def parse_token_count(text: str) -> int:
+    # Docs write token limits as exact counts ("1,048,576") or abbreviations
+    # ("200K", "1.5M"); K and M are decimal multipliers, not powers of 1024.
+    match = re.fullmatch(
+        r"(?P<amount>\d[\d,]*(?:\.\d+)?)\s*(?P<scale>[kKmM])?(?:\s*tokens?)?",
+        text.strip(),
+    )
+    if not match:
+        raise ValueError(f"could not parse token count from {text!r}")
+    amount = Decimal(match.group("amount").replace(",", ""))
+    scale = match.group("scale")
+    if scale is not None:
+        amount *= 1_000 if scale.lower() == "k" else 1_000_000
+    if amount != amount.to_integral():
+        raise ValueError(f"token count is not an integer: {text!r}")
+    return int(amount)
+
+
+def optional_token_count(value: object) -> int | None:
+    # JSON catalogs report an unpublished limit as null or 0.
+    if value is None or value == 0:
+        return None
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        raise ValueError(f"invalid token count {value!r}")
+    return value
+
+
+def modality_list(values: Iterable[Modality]) -> list[Modality]:
+    return sorted(set(values), key=MODALITIES.index)
+
+
+def map_modalities(values: Iterable[str], vocabulary: Mapping[str, Modality]) -> list[Modality]:
+    # Each source words modalities differently; an unmapped word means the
+    # source changed and the mapping must be reviewed, so it is an error.
+    mapped: list[Modality] = []
+    for value in values:
+        if value not in vocabulary:
+            raise ValueError(f"unknown input modality {value!r}")
+        mapped.append(vocabulary[value])
+    return modality_list(mapped)
 
 
 def decimal_to_json_number(value: object) -> object:

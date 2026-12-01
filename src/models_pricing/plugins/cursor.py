@@ -6,9 +6,9 @@ from decimal import Decimal
 from typing import Any
 
 from models_pricing.core.fetch import FetchError, RawDocument
-from models_pricing.core.normalize import normalize_model_id
+from models_pricing.core.normalize import normalize_model_id, parse_token_count
 from models_pricing.core.plugin import PluginContext
-from models_pricing.core.schema import FlatPrice, ModelPricing, PriceSet, PricingSource, ProviderPricing
+from models_pricing.core.schema import FlatPrice, ModelLimits, ModelPricing, PriceSet, PricingSource, ProviderPricing
 
 PRICING_URL = "https://cursor.com/docs/models-and-pricing"
 
@@ -32,6 +32,7 @@ class Plugin:
     provider_id = "cursor"
     provider_name = "Cursor"
     homepage = "https://cursor.com"
+    models_dev_providers: tuple[str, ...] = ()
     sources = [
         PricingSource(url=PRICING_URL, description="Cursor models and pricing documentation"),
     ]
@@ -165,9 +166,7 @@ def _model_from_entry(entry: dict[str, Any], document: RawDocument) -> ModelPric
         metadata["link"] = entry["link"]
     if entry.get("notes"):
         metadata["notes"] = entry["notes"]
-    context_window = _parse_token_count(entry.get("contextWindow"))
-    if context_window is not None:
-        metadata["context_window_tokens"] = context_window
+    context_window = entry.get("contextWindow")
 
     return ModelPricing(
         id=normalize_model_id(entry["id"]),
@@ -175,6 +174,13 @@ def _model_from_entry(entry: dict[str, Any], document: RawDocument) -> ModelPric
         aliases=[],
         currency="USD",
         prices=prices,
+        # "-" marks models whose context window Cursor does not publish.
+        limits=ModelLimits(
+            context_tokens=None if context_window in {None, "-"} else parse_token_count(context_window),
+        ),
+        # Cursor only accepts text and image attachments, so the image flag
+        # describes the complete input surface.
+        input_modalities=["text", "image"] if entry.get("supportsImage") else ["text"],
         metadata=metadata,
     )
 
@@ -209,13 +215,3 @@ def _price(value: object, document: RawDocument, label: str) -> FlatPrice | None
         source_effective_date=None,
         source_text=f"{label}: ${amount} / 1M tokens",
     )
-
-
-def _parse_token_count(value: object) -> int | None:
-    if not isinstance(value, str):
-        return None
-    match = re.fullmatch(r"(?P<amount>\d+(?:\.\d+)?)\s*(?P<scale>[kKmM])", value.strip())
-    if not match:
-        return None
-    scale = 1000 if match.group("scale").lower() == "k" else 1_000_000
-    return int(Decimal(match.group("amount")) * scale)

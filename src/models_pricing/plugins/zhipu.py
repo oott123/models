@@ -4,10 +4,12 @@ import re
 from decimal import Decimal
 
 from models_pricing.core.fetch import RawDocument
-from models_pricing.core.normalize import normalize_model_id, parse_amount
+from models_pricing.core.normalize import map_modalities, normalize_model_id, parse_amount, parse_token_count
 from models_pricing.core.plugin import PluginContext
 from models_pricing.core.schema import (
     FlatPrice,
+    Modality,
+    ModelLimits,
     ModelPricing,
     PriceSet,
     PriceTier,
@@ -18,6 +20,47 @@ from models_pricing.core.schema import (
 from models_pricing.plugins._table import extract_html_or_markdown_tables
 
 PRICING_URL = "https://docs.bigmodel.cn/cn/guide/start/pricing.md"
+MODEL_OVERVIEW_URL = "https://docs.bigmodel.cn/cn/guide/start/model-overview.md"
+MODEL_PAGE_URL_PREFIX = "https://docs.bigmodel.cn/cn/guide/models/"
+
+# Only language and vision model pages describe token limits and input
+# modalities; image, video, speech and embedding pages are not fetched.
+_MODEL_PAGE_CATEGORIES = ("text", "vlm", "free")
+_MODEL_PAGE_LINK = re.compile(
+    r"\[(?P<name>[^\]]+)\]\(https://docs\.bigmodel\.cn/cn/guide/models/"
+    r"(?P<category>[a-z-]+)/(?P<slug>[A-Za-z0-9.-]+?)(?:\.md)?(?:#[^)]*)?\)"
+)
+_OVERVIEW_MODEL_COLUMN = "模型"
+_OVERVIEW_CONTEXT_COLUMN = "上下文"
+_OVERVIEW_MAX_OUTPUT_COLUMN = "最大输出"
+# The GLM-OCR row states file size and page limits ("输入：单图 ≤ 10 MB，…")
+# in the context column instead of a token count.
+_FILE_LIMIT_PREFIX = "输入："
+
+# Model pages show specs as blockquoted cards ("> [card] 上下文窗口" followed by
+# the value line). Pages covering several models put each model's cards in a
+# "[tab] <model name>" section, one blockquote level deeper.
+_CARD_LINE = re.compile(r"^(?P<depth>(?:>\s?)+)\[card\]\s*(?P<label>.+?)\s*$")
+_TAB_LINE = re.compile(r"^>\s?\[tab\]\s*(?P<name>.+?)\s*$")
+_CARD_FIELDS = {
+    "输入模态": "input_modalities",
+    "上下文窗口": "context_tokens",
+    "最大输出": "max_output_tokens",
+    "最大输出 Tokens": "max_output_tokens",
+}
+# Zhipu calls document input "文件"; it is mapped to the PDF modality.
+_MODALITIES: dict[str, Modality] = {
+    "文本": "text",
+    "图片": "image",
+    "图像": "image",
+    "视频": "video",
+    "音频": "audio",
+    "文件": "pdf",
+    "PDF": "pdf",
+}
+# The GLM-OCR card lists inputs as a bullet with file formats in parentheses,
+# e.g. "* PDF、图片（JPG、PNG）".
+_FILE_FORMAT_NOTE = re.compile(r"（[^）]*）")
 
 _MODEL_COLUMN = "模型名称"
 
@@ -40,19 +83,31 @@ class Plugin:
     provider_id = "zhipu"
     provider_name = "Zhipu AI"
     homepage = "https://bigmodel.cn"
+    models_dev_providers: tuple[str, ...] = ("zhipuai",)
     sources = [
         PricingSource(url=PRICING_URL, description="Zhipu AI API pricing documentation"),
+        PricingSource(url=MODEL_OVERVIEW_URL, description="Zhipu AI model overview"),
+        PricingSource(url=MODEL_PAGE_URL_PREFIX, description="Zhipu AI per-model documentation pages"),
     ]
 
     def fetch(self, context: PluginContext) -> list[RawDocument]:
-        return [context.fetch.get_text(PRICING_URL, cache_key="zhipu-pricing")]
+        overview = context.fetch.get_text(MODEL_OVERVIEW_URL, cache_key="zhipu-model-overview")
+        page_urls = dict.fromkeys(row.page_url for row in _overview_rows(overview).values() if row.page_url)
+        return [
+            context.fetch.get_text(PRICING_URL, cache_key="zhipu-pricing"),
+            overview,
+            *(
+                context.fetch.get_text(url, cache_key=f"zhipu-model-{url.removeprefix(MODEL_PAGE_URL_PREFIX)}")
+                for url in page_urls
+            ),
+        ]
 
     def parse(
         self,
         documents: list[RawDocument],
         context: PluginContext,
     ) -> ProviderPricing:
-        document = documents[0]
+        document = next(document for document in documents if document.url == PRICING_URL)
         grouped: dict[str, list[_ParsedRow]] = {}
         for table in extract_html_or_markdown_tables(document.content):
             if not _is_token_pricing_table(table):
@@ -75,7 +130,10 @@ class Plugin:
                 )
                 for source in self.sources
             ],
-            models=[_model_from_rows(rows, document) for rows in grouped.values()],
+            models=_with_capabilities(
+                [_model_from_rows(rows, document) for rows in grouped.values()],
+                documents,
+            ),
         )
 
 
@@ -272,3 +330,112 @@ def _label_segment(text: str, label: str) -> str | None:
         if index != -1:
             end = min(end, index)
     return normalized[start:end]
+
+
+class _OverviewRow:
+    def __init__(self, *, context_tokens: int | None, max_output_tokens: int | None, page_url: str | None) -> None:
+        self.context_tokens = context_tokens
+        self.max_output_tokens = max_output_tokens
+        self.page_url = page_url
+
+
+def _with_capabilities(models: list[ModelPricing], documents: list[RawDocument]) -> list[ModelPricing]:
+    overview = next((document for document in documents if document.url == MODEL_OVERVIEW_URL), None)
+    if overview is None:
+        return models
+    rows = _overview_rows(overview)
+    page_cards: dict[str, dict[str, str]] = {}
+    tab_cards: dict[str, dict[str, str]] = {}
+    for page in documents:
+        if page.url.startswith(MODEL_PAGE_URL_PREFIX):
+            page_cards[page.url], tabs = _model_page_cards(page.content)
+            tab_cards.update(tabs)
+
+    enriched: list[ModelPricing] = []
+    for model in models:
+        row = rows.get(model.id)
+        tab = tab_cards.get(model.id, {})
+        page = page_cards.get(row.page_url, {}) if row is not None and row.page_url else {}
+        # The overview row is specific to one model, while a page's top-level
+        # cards describe its whole series; a model's own tab beats both.
+        context_tokens = row.context_tokens if row is not None else None
+        max_output_tokens = row.max_output_tokens if row is not None else None
+        if context_tokens is None and "context_tokens" in tab:
+            context_tokens = parse_token_count(tab["context_tokens"])
+        if max_output_tokens is None and "max_output_tokens" in tab:
+            max_output_tokens = parse_token_count(tab["max_output_tokens"])
+        modalities = tab.get("input_modalities") or page.get("input_modalities")
+        enriched.append(
+            model.model_copy(
+                update={
+                    "limits": ModelLimits(context_tokens=context_tokens, max_output_tokens=max_output_tokens),
+                    "input_modalities": _input_modalities(modalities) if modalities else None,
+                }
+            )
+        )
+    return enriched
+
+
+def _input_modalities(value: str) -> list[Modality]:
+    words = _FILE_FORMAT_NOTE.sub("", value.removeprefix("* ")).split("、")
+    return map_modalities((word.strip() for word in words), _MODALITIES)
+
+
+def _overview_rows(document: RawDocument) -> dict[str, _OverviewRow]:
+    rows: dict[str, _OverviewRow] = {}
+    for table in extract_html_or_markdown_tables(document.content):
+        for row in table:
+            if not {_OVERVIEW_MODEL_COLUMN, _OVERVIEW_CONTEXT_COLUMN, _OVERVIEW_MAX_OUTPUT_COLUMN} <= row.keys():
+                continue
+            cell = row[_OVERVIEW_MODEL_COLUMN].strip()
+            link = _MODEL_PAGE_LINK.fullmatch(cell)
+            name = link.group("name") if link else cell
+            page_url = None
+            if link is not None and link.group("category") in _MODEL_PAGE_CATEGORIES:
+                page_url = f"{MODEL_PAGE_URL_PREFIX}{link.group('category')}/{link.group('slug')}.md"
+            rows.setdefault(
+                normalize_model_id(name),
+                _OverviewRow(
+                    context_tokens=_overview_token_count(row[_OVERVIEW_CONTEXT_COLUMN]),
+                    max_output_tokens=_overview_token_count(row[_OVERVIEW_MAX_OUTPUT_COLUMN]),
+                    page_url=page_url,
+                ),
+            )
+    if not rows:
+        raise ValueError("expected Zhipu model overview tables with 上下文 and 最大输出 columns")
+    return rows
+
+
+def _overview_token_count(value: str) -> int | None:
+    stripped = value.strip()
+    if stripped in {"", "-"} or stripped.startswith(_FILE_LIMIT_PREFIX):
+        return None
+    return parse_token_count(stripped)
+
+
+def _model_page_cards(content: str) -> tuple[dict[str, str], dict[str, dict[str, str]]]:
+    page: dict[str, str] = {}
+    tabs: dict[str, dict[str, str]] = {}
+    current_tab: str | None = None
+    lines = content.splitlines()
+    for index, line in enumerate(lines):
+        if line.startswith("## "):
+            current_tab = None
+            continue
+        tab = _TAB_LINE.match(line)
+        if tab is not None:
+            current_tab = normalize_model_id(tab.group("name"))
+            continue
+        card = _CARD_LINE.match(line)
+        if card is None or card.group("label") not in _CARD_FIELDS:
+            continue
+        value = next(
+            (stripped for following in lines[index + 1 :] if (stripped := following.lstrip("> ").strip())),
+            "",
+        )
+        field = _CARD_FIELDS[card.group("label")]
+        if card.group("depth").count(">") == 1:
+            page.setdefault(field, value)
+        elif current_tab is not None:
+            tabs.setdefault(current_tab, {}).setdefault(field, value)
+    return page, tabs

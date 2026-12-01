@@ -1,15 +1,17 @@
 from __future__ import annotations
 
+import json
 import re
 from decimal import Decimal
 
 from bs4 import BeautifulSoup
 
 from models_pricing.core.fetch import RawDocument
-from models_pricing.core.normalize import normalize_model_id, parse_amount
+from models_pricing.core.normalize import normalize_model_id, optional_token_count, parse_amount
 from models_pricing.core.plugin import PluginContext
 from models_pricing.core.schema import (
     FlatPrice,
+    ModelLimits,
     ModelPricing,
     PriceSet,
     PriceTier,
@@ -25,11 +27,17 @@ _CHAT_SECTION = "对话模型"
 # Chat price columns, in the order they appear within each tier triple.
 _PRICE_ROLES = ("input", "output", "cache_read")
 
+# The page streams its model catalog to the client as React Server Components
+# string chunks; the catalog JSON only exists once the chunks are concatenated.
+_FLIGHT_CHUNK_PATTERN = re.compile(r'self\.__next_f\.push\(\[1,("(?:[^"\\]|\\.)*")\]\)')
+_MODELS_KEY = '"models":'
+
 
 class Plugin:
     provider_id = "siliconflow"
     provider_name = "SiliconFlow"
     homepage = "https://siliconflow.cn"
+    models_dev_providers: tuple[str, ...] = ("siliconflow-cn",)
     sources = [
         PricingSource(url=PRICING_URL, description="SiliconFlow model pricing page（对话模型 & 价格）"),
     ]
@@ -69,8 +77,11 @@ class Plugin:
             for row in container.find_all("div", recursive=True)
             if "items-stretch" in (row.get("class") or [])
         ]
+        context_tokens = _context_tokens(document.content)
         models = [
-            model for model in (_model_from_row(row, document) for row in rows) if model is not None
+            model
+            for model in (_model_from_row(row, document, context_tokens) for row in rows)
+            if model is not None
         ]
 
         return ProviderPricing(
@@ -89,7 +100,20 @@ class Plugin:
         )
 
 
-def _model_from_row(row, document: RawDocument) -> ModelPricing | None:
+def _context_tokens(content: str) -> dict[str, int | None]:
+    flight = "".join(json.loads(chunk) for chunk in _FLIGHT_CHUNK_PATTERN.findall(content))
+    start = flight.find(_MODELS_KEY + "[")
+    if start == -1:
+        raise ValueError("expected SiliconFlow model catalog in page payload")
+    catalog, _ = json.JSONDecoder().raw_decode(flight, start + len(_MODELS_KEY))
+    # contextLen is 0 for models whose context window the site does not list.
+    return {
+        normalize_model_id(entry["modelName"]): optional_token_count(entry["contextLen"])
+        for entry in catalog
+    }
+
+
+def _model_from_row(row, document: RawDocument, context_tokens: dict[str, int | None]) -> ModelPricing | None:
     cells = row.find_all("div", recursive=False)
     link = cells[0].find("a")
     model_name = _model_name(link)
@@ -110,8 +134,9 @@ def _model_from_row(row, document: RawDocument) -> ModelPricing | None:
         return None
 
     tiers = _parse_tiers(parsed_chunks)
+    model_id = normalize_model_id(full_id)
     return ModelPricing(
-        id=normalize_model_id(full_id),
+        id=model_id,
         name=full_id,
         aliases=[],
         currency="CNY",
@@ -123,6 +148,7 @@ def _model_from_row(row, document: RawDocument) -> ModelPricing | None:
             cache_write_long=None,
             implicit_cache_read=None,
         ),
+        limits=ModelLimits(context_tokens=context_tokens.get(model_id)),
         metadata={
             "source_model_name": model_name,
             "source_full_id": full_id,

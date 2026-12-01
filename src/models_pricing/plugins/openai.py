@@ -4,12 +4,42 @@ import re
 from decimal import Decimal
 
 from models_pricing.core.fetch import RawDocument
-from models_pricing.core.normalize import normalize_model_id, normalize_price_per_1m_tokens, parse_amount
+from models_pricing.core.normalize import (
+    map_modalities,
+    normalize_model_id,
+    normalize_price_per_1m_tokens,
+    parse_amount,
+    parse_token_count,
+)
 from models_pricing.core.plugin import PluginContext
-from models_pricing.core.schema import FlatPrice, ModelPricing, PriceSet, PriceTier, PricingSource, ProviderPricing, TieredPrice
+from models_pricing.core.schema import (
+    FlatPrice,
+    Modality,
+    ModelLimits,
+    ModelPricing,
+    PriceSet,
+    PriceTier,
+    PricingSource,
+    ProviderPricing,
+    TieredPrice,
+)
 from models_pricing.plugins._table import extract_html_or_markdown_tables
 
 PRICING_URL = "https://developers.openai.com/api/docs/pricing.md"
+MODELS_INDEX_URL = "https://developers.openai.com/api/docs/models/all.md"
+MODEL_PAGE_URL_PREFIX = "https://developers.openai.com/api/docs/models/"
+
+# The index links every model page as "/api/docs/models/<id>.md"; "compare" is
+# the comparison tool, not a model.
+_MODEL_PAGE_LINK = re.compile(r"\(/api/docs/models/(?P<id>[A-Za-z0-9._-]+)\.md\)")
+_NON_MODEL_PAGES = {"compare"}
+_MODEL_ID_LINE = re.compile(r"^Model ID: `(?P<id>[^`]+)`$", flags=re.M)
+_MODEL_DETAILS_SECTION = re.compile(r"^## Model details\n(?P<body>.*?)(?=^## |\Z)", flags=re.M | re.S)
+_INPUT_MODALITIES_LINE = re.compile(r"^- Input modalities: (?P<value>.+)$", flags=re.M)
+_CONTEXT_WINDOW_LINE = re.compile(r"^- (?P<value>[\d,]+) context window$", flags=re.M)
+_MAX_INPUT_LINE = re.compile(r"^- Maximum input tokens: (?P<value>[\d,]+)$", flags=re.M)
+_MAX_OUTPUT_LINE = re.compile(r"^- (?P<value>[\d,]+) max output tokens$", flags=re.M)
+_MODALITIES: dict[str, Modality] = {"text": "text", "image": "image", "audio": "audio", "video": "video"}
 
 # The pricing page splits flagship rates into short/long context columns but only
 # names the boundary for some models ("(<272K context length)"); the current
@@ -32,12 +62,20 @@ class Plugin:
     provider_id = "openai"
     provider_name = "OpenAI"
     homepage = "https://openai.com"
+    models_dev_providers: tuple[str, ...] = ("openai",)
     sources = [
         PricingSource(url=PRICING_URL, description="OpenAI API pricing page"),
+        PricingSource(url=MODELS_INDEX_URL, description="OpenAI model index and per-model detail pages"),
     ]
 
     def fetch(self, context: PluginContext) -> list[RawDocument]:
-        return [context.fetch.get_text(PRICING_URL, cache_key="openai-pricing")]
+        pricing = context.fetch.get_text(PRICING_URL, cache_key="openai-pricing")
+        index = context.fetch.get_text(MODELS_INDEX_URL, cache_key="openai-models-all")
+        pages = [
+            context.fetch.get_text(f"{MODEL_PAGE_URL_PREFIX}{model_id}.md", cache_key=f"openai-model-{model_id}")
+            for model_id in _indexed_model_ids(index)
+        ]
+        return [pricing, index, *pages]
 
     def parse(
         self,
@@ -45,6 +83,7 @@ class Plugin:
         context: PluginContext,
     ) -> ProviderPricing:
         document = documents[0]
+        details = _model_details(documents[1:])
         models: dict[str, ModelPricing] = {}
         for model in _parse_flagship_standard_table(document):
             models[model.id] = model
@@ -98,8 +137,53 @@ class Plugin:
                 )
                 for source in self.sources
             ],
-            models=list(models.values()),
+            models=[_with_details(model, details) for model in models.values()],
         )
+
+
+def _indexed_model_ids(index: RawDocument) -> list[str]:
+    model_ids = {match.group("id") for match in _MODEL_PAGE_LINK.finditer(index.content)}
+    return sorted(model_ids - _NON_MODEL_PAGES)
+
+
+def _model_details(documents: list[RawDocument]) -> dict[str, tuple[ModelLimits, list[Modality] | None]]:
+    details: dict[str, tuple[ModelLimits, list[Modality] | None]] = {}
+    for document in documents:
+        if not document.url.startswith(MODEL_PAGE_URL_PREFIX) or document.url == MODELS_INDEX_URL:
+            continue
+        model_id = _MODEL_ID_LINE.search(document.content)
+        section = _MODEL_DETAILS_SECTION.search(document.content)
+        if model_id is None or section is None:
+            raise ValueError(f"OpenAI model page {document.url} has no model ID or model details")
+        body = section.group("body")
+        modalities = _INPUT_MODALITIES_LINE.search(body)
+        details[normalize_model_id(model_id.group("id"))] = (
+            ModelLimits(
+                context_tokens=_line_token_count(_CONTEXT_WINDOW_LINE, body),
+                max_input_tokens=_line_token_count(_MAX_INPUT_LINE, body),
+                max_output_tokens=_line_token_count(_MAX_OUTPUT_LINE, body),
+            ),
+            map_modalities(modalities.group("value").split(", "), _MODALITIES) if modalities else None,
+        )
+    return details
+
+
+def _line_token_count(pattern: re.Pattern[str], body: str) -> int | None:
+    match = pattern.search(body)
+    return parse_token_count(match.group("value")) if match else None
+
+
+def _with_details(
+    model: ModelPricing,
+    details: dict[str, tuple[ModelLimits, list[Modality] | None]],
+) -> ModelPricing:
+    # Only models with their own page get official limits; dated snapshots on
+    # the pricing page have no page of their own.
+    for key in (model.id, *(normalize_model_id(alias) for alias in model.aliases)):
+        if key in details:
+            limits, input_modalities = details[key]
+            return model.model_copy(update={"limits": limits, "input_modalities": input_modalities})
+    return model
 
 
 def _parse_flagship_standard_table(document: RawDocument) -> list[ModelPricing]:

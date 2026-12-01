@@ -5,10 +5,12 @@ from decimal import Decimal
 from typing import Any
 
 from models_pricing.core.fetch import RawDocument
-from models_pricing.core.normalize import normalize_model_id
+from models_pricing.core.normalize import map_modalities, normalize_model_id, optional_token_count
 from models_pricing.core.plugin import PluginContext
 from models_pricing.core.schema import (
     FlatPrice,
+    Modality,
+    ModelLimits,
     ModelPricing,
     PriceSet,
     PriceTier,
@@ -21,6 +23,14 @@ PRICING_URL = "https://zenmux.ai/api/frontend/model/listByFilter"
 _UNBOUNDED_K_TOKENS = 1000000
 _TOKEN_COMPONENT_CODES = {"promptKToken", "kTokens", "completionKToken"}
 _NON_PRICING_COMPONENT_CODES = {"chargeUnit", "cacheType"}
+# ZenMux calls document input "file"; it is mapped to the PDF modality.
+_MODALITIES: dict[str, Modality] = {
+    "text": "text",
+    "image": "image",
+    "video": "video",
+    "audio": "audio",
+    "file": "pdf",
+}
 
 _PRICE_KIND_BY_FEE_CODE = {
     "prompt": "input",
@@ -39,6 +49,7 @@ class Plugin:
     provider_id = "zenmux"
     provider_name = "ZenMux"
     homepage = "https://zenmux.ai"
+    models_dev_providers: tuple[str, ...] = ("zenmux",)
     sources = [
         PricingSource(url=PRICING_URL, description="ZenMux frontend model pricing API"),
     ]
@@ -141,17 +152,29 @@ def _model_from_row(row: dict[str, Any], document: RawDocument) -> ModelPricing 
             cache_write_long=prices_by_kind.get("cache_write_long"),
             implicit_cache_read=prices_by_kind.get("implicit_cache_read"),
         ),
+        limits=ModelLimits(
+            context_tokens=optional_token_count(row.get("context_length")),
+            max_output_tokens=optional_token_count(row.get("max_completion_tokens")),
+        ),
+        input_modalities=_input_modalities(row.get("input_modalities")),
         metadata={
             "source_slug": source_slug,
             "source_name": row.get("name"),
             "author": row.get("author"),
             "author_name": row.get("authorName"),
             "suitable_api": row.get("suitable_api"),
-            "context_window_tokens": row.get("context_length"),
             "source_token_pricings": raw_token_pricings,
             "source_other_pricings": other_pricings,
         },
     )
+
+
+def _input_modalities(value: object) -> list[Modality] | None:
+    if value is None or value == "":
+        return None
+    if not isinstance(value, str):
+        raise ValueError(f"invalid ZenMux input_modalities {value!r}")
+    return map_modalities(value.split(","), _MODALITIES)
 
 
 def _variable_pricings(value: object) -> list[Any]:

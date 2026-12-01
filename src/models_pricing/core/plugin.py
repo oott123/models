@@ -38,6 +38,7 @@ class PricingPlugin(Protocol):
     provider_name: str
     homepage: str
     sources: list[PricingSource]
+    models_dev_providers: tuple[str, ...]
 
     def fetch(self, context: PluginContext) -> list[RawDocument]:
         ...

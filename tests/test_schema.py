@@ -6,7 +6,7 @@ from decimal import Decimal
 import pytest
 from pydantic import ValidationError
 
-from models_pricing.core.schema import FlatPrice, PriceSet, PriceTier, TieredPrice
+from models_pricing.core.schema import FlatPrice, ModelLimits, ModelPricing, PriceSet, PriceTier, TieredPrice
 
 
 def test_price_set_outputs_all_six_price_kinds() -> None:
@@ -46,3 +46,34 @@ def test_tiered_price_rejects_overlapping_tiers() -> None:
                 PriceTier(min_input_tokens=200000, max_input_tokens=None, price=Decimal("2")),
             ],
         )
+
+
+@pytest.mark.parametrize("value", [0, -1])
+def test_model_limits_reject_non_positive_values(value: int) -> None:
+    with pytest.raises(ValidationError):
+        ModelLimits(context_tokens=value)
+    with pytest.raises(ValidationError):
+        ModelLimits(max_input_tokens=value)
+    with pytest.raises(ValidationError):
+        ModelLimits(max_output_tokens=value)
+
+
+def test_model_pricing_accepts_ordered_input_modalities() -> None:
+    model = ModelPricing(
+        id="m",
+        name="M",
+        currency="USD",
+        prices=PriceSet(),
+        input_modalities=["text", "image", "video", "audio", "pdf"],
+    )
+    assert model.input_modalities == ["text", "image", "video", "audio", "pdf"]
+    assert model.limits == ModelLimits()
+
+
+@pytest.mark.parametrize(
+    "value",
+    [[], ["text", "text"], ["image", "text"], ["text", "file"]],
+)
+def test_model_pricing_rejects_invalid_input_modalities(value: list[str]) -> None:
+    with pytest.raises(ValidationError):
+        ModelPricing(id="m", name="M", currency="USD", prices=PriceSet(), input_modalities=value)

@@ -5,9 +5,9 @@ import re
 from bs4 import BeautifulSoup
 
 from models_pricing.core.fetch import RawDocument
-from models_pricing.core.normalize import normalize_model_id, parse_amount
+from models_pricing.core.normalize import normalize_model_id, parse_amount, parse_token_count
 from models_pricing.core.plugin import PluginContext
-from models_pricing.core.schema import FlatPrice, ModelPricing, PriceSet, PricingSource, ProviderPricing
+from models_pricing.core.schema import FlatPrice, Modality, ModelLimits, ModelPricing, PriceSet, PricingSource, ProviderPricing
 
 PRICING_URL = "https://api-docs.deepseek.com/zh-cn/quick_start/pricing"
 
@@ -26,7 +26,14 @@ _PRICE_KIND_LABELS = {kind: label for _text, kind, label in _PRICE_ROW_LABELS}
 _PEAK_BAND_LABEL = "高峰时段"
 _OFF_PEAK_BAND_LABEL = "空闲时段"
 
-_DETAIL_ROW_LABELS = {"模型版本": "model_version", "上下文长度": "context_length", "输出长度": "max_output_length"}
+_DETAIL_ROW_LABELS = {
+    "模型版本": "model_version",
+    "上下文长度": "context_length",
+    "输出长度": "max_output_length",
+    "图像理解": "image_understanding",
+}
+_MAX_OUTPUT_PREFIX = "最大"
+_IMAGE_SUPPORT: dict[str, list[Modality]] = {"支持": ["text", "image"], "不支持": ["text"]}
 
 _MODEL_FOOTNOTE_PATTERN = re.compile(r"\s*\(\d+\)\s*$")
 
@@ -35,6 +42,7 @@ class Plugin:
     provider_id = "deepseek"
     provider_name = "DeepSeek"
     homepage = "https://www.deepseek.com"
+    models_dev_providers: tuple[str, ...] = ("deepseek",)
     sources = [
         PricingSource(url=PRICING_URL, description="DeepSeek API pricing page（模型 & 价格）"),
     ]
@@ -136,12 +144,33 @@ def _models_from_page(document: RawDocument) -> list[ModelPricing]:
                     cache_write_long=None,
                     implicit_cache_read=None,
                 ),
-                metadata={"source_model_name": name, **details},
+                limits=ModelLimits(
+                    context_tokens=parse_token_count(details["context_length"]),
+                    max_output_tokens=_max_output_tokens(details["max_output_length"]),
+                ),
+                input_modalities=_input_modalities(details["image_understanding"]),
+                metadata={"source_model_name": name, "model_version": details.get("model_version")},
             )
             for name, prices, details in zip(model_names, prices_by_model, details_by_model)
             if prices
         ]
     return []
+
+
+def _max_output_tokens(value: str) -> int:
+    # The output row reads "最大 384K"; the cap after "最大" is the limit.
+    stripped = value.strip()
+    if not stripped.startswith(_MAX_OUTPUT_PREFIX):
+        raise ValueError(f"unexpected DeepSeek output length {value!r}")
+    return parse_token_count(stripped.removeprefix(_MAX_OUTPUT_PREFIX))
+
+
+def _input_modalities(value: str) -> list[Modality]:
+    # DeepSeek's API takes text plus, for some models, images; the image row
+    # therefore states the complete input surface.
+    if value not in _IMAGE_SUPPORT:
+        raise ValueError(f"unexpected DeepSeek image support {value!r}")
+    return _IMAGE_SUPPORT[value]
 
 
 def _clean_model_name(value: str) -> str:

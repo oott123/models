@@ -6,7 +6,7 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-SCHEMA_VERSION = "1.0"
+SCHEMA_VERSION = "1.1"
 PRICE_KINDS = (
     "input",
     "output",
@@ -17,6 +17,8 @@ PRICE_KINDS = (
 )
 
 Currency = Annotated[str, Field(min_length=3, max_length=3)]
+MODALITIES = ("text", "image", "video", "audio", "pdf")
+Modality = Literal["text", "image", "video", "audio", "pdf"]
 PriceKind = Literal[
     "input",
     "output",
@@ -147,6 +149,12 @@ class PriceSet(PricingBaseModel):
     implicit_cache_read: Price | None = None
 
 
+class ModelLimits(PricingBaseModel):
+    context_tokens: int | None = Field(default=None, gt=0)
+    max_input_tokens: int | None = Field(default=None, gt=0)
+    max_output_tokens: int | None = Field(default=None, gt=0)
+
+
 class ModelPricing(PricingBaseModel):
     id: str
     name: str
@@ -154,12 +162,27 @@ class ModelPricing(PricingBaseModel):
     currency: Currency | None
     unit: Literal["per_1m_tokens"] = "per_1m_tokens"
     prices: PriceSet
+    limits: ModelLimits = Field(default_factory=ModelLimits)
+    input_modalities: list[Modality] | None = None
     metadata: dict[str, object] = Field(default_factory=dict)
 
     @field_validator("currency")
     @classmethod
     def normalize_currency(cls, value: str | None) -> str | None:
         return value.upper() if value else None
+
+    @field_validator("input_modalities")
+    @classmethod
+    def validate_input_modalities(cls, value: list[str] | None) -> list[str] | None:
+        if value is None:
+            return None
+        if not value:
+            raise ValueError("input_modalities must not be empty")
+        if len(set(value)) != len(value):
+            raise ValueError("input_modalities must not contain duplicates")
+        if value != sorted(value, key=MODALITIES.index):
+            raise ValueError(f"input_modalities must follow the order {MODALITIES}")
+        return value
 
 
 class ProviderPricing(PricingBaseModel):
@@ -171,6 +194,6 @@ class ProviderPricing(PricingBaseModel):
 
 
 class PricingExport(PricingBaseModel):
-    schema_version: Literal["1.0"] = SCHEMA_VERSION
+    schema_version: Literal["1.1"] = SCHEMA_VERSION
     generated_at: datetime
     providers: list[ProviderPricing]

@@ -51,13 +51,14 @@ The export has a stable top-level shape:
 
 ```json
 {
-  "schema_version": "1.0",
+  "schema_version": "1.1",
   "providers": []
 }
 ```
 
 Each provider contains `id`, `name`, and `models`. Each model contains `id`,
-`name`, `aliases`, `currency`, `unit`, and `prices`. Each price is either a flat
+`name`, `aliases`, `currency`, `unit`, `prices`, `limits`, and
+`input_modalities`. Each price is either a flat
 price with `type` and `price`, or a tiered price with `type`, `basis`, and
 `tiers`; each tier keeps `min_input_tokens` and `price`.
 
@@ -74,6 +75,16 @@ Empty price fields are omitted. All token prices are normalized to
 `per_1m_tokens`. Provider native currency is preserved, currently as ISO 4217
 currency codes such as `USD`.
 
+`limits` holds `context_tokens`, `max_input_tokens`, and `max_output_tokens`;
+limits the source does not publish are omitted. `max_input_tokens` is only set
+when a source states it separately from the context window. `input_modalities`
+lists the accepted inputs in the order `text`, `image`, `video`, `audio`, `pdf`,
+or is `null` when unknown.
+
+Limits and input modalities come from provider pages first. Fields a provider
+does not publish are filled from [models.dev](https://models.dev); the export
+does not mark which source a value came from.
+
 ## Development
 
 Run tests:
@@ -88,6 +99,7 @@ Built-in plugins live under `src/models_pricing/plugins`. A plugin exposes a `Pl
 - `provider_name`
 - `homepage`
 - `sources`
+- `models_dev_providers`
 - `fetch(context)`
 - `parse(documents, context)`
 

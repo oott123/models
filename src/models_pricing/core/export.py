@@ -87,6 +87,8 @@ def _model_payload(model: ModelPricing) -> dict[str, object]:
         "currency": model.currency,
         "unit": model.unit,
         "prices": _prices_payload(model.prices),
+        "limits": model.limits.model_dump(exclude_none=True),
+        "input_modalities": model.input_modalities,
     }
 
 

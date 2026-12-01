@@ -59,10 +59,11 @@ def test_fetch_client_does_not_retry_client_errors(tmp_path: Path, monkeypatch: 
     monkeypatch.setattr(httpx, "Client", _client_factory(behaviour, calls))
     monkeypatch.setattr(time, "sleep", lambda _seconds: None)
 
-    with pytest.raises(FetchError):
+    with pytest.raises(FetchError) as excinfo:
         FetchClient(cache_dir=tmp_path / "cache", no_cache=True).get_text(URL)
 
     assert len(calls) == 1
+    assert excinfo.value.status_code == 404
 
 
 def test_fetch_client_gives_up_after_retry_budget(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -77,3 +78,28 @@ def test_fetch_client_gives_up_after_retry_budget(tmp_path: Path, monkeypatch: p
         FetchClient(cache_dir=tmp_path / "cache", no_cache=True).get_text(URL)
 
     assert len(calls) == 3
+
+def test_fetch_client_keeps_requested_url_after_redirect(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    final_url = "https://mirror.example.com/data"
+
+    class RedirectedClient:
+        def __init__(self, *args: object, **kwargs: object) -> None:
+            pass
+
+        def __enter__(self) -> RedirectedClient:
+            return self
+
+        def __exit__(self, *exc: object) -> bool:
+            return False
+
+        def get(self, url: str, **kwargs: object) -> httpx.Response:
+            return _response(final_url)
+
+    monkeypatch.setattr(httpx, "Client", RedirectedClient)
+    client = FetchClient(cache_dir=tmp_path / "cache")
+
+    fetched = client.get_text(URL)
+    cached = client.get_text(URL)
+
+    assert fetched.url == URL
+    assert cached.url == URL

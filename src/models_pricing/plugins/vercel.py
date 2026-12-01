@@ -4,9 +4,11 @@ from decimal import Decimal
 from typing import Any
 
 from models_pricing.core.fetch import RawDocument
+from models_pricing.core.normalize import map_modalities, optional_token_count
 from models_pricing.core.plugin import PluginContext
 from models_pricing.core.schema import (
     FlatPrice,
+    ModelLimits,
     ModelPricing,
     PriceSet,
     PriceTier,
@@ -23,12 +25,14 @@ _TOKEN_PRICE_KEYS = {
     "input_cache_read": "cache_read",
     "input_cache_write": "cache_write",
 }
+_MODALITIES = {"text": "text", "image": "image", "video": "video", "audio": "audio", "pdf": "pdf"}
 
 
 class Plugin:
     provider_id = "vercel"
     provider_name = "Vercel AI Gateway"
     homepage = "https://vercel.com/ai/gateway"
+    models_dev_providers: tuple[str, ...] = ("vercel",)
     sources = [
         PricingSource(url=MODELS_URL, description="Vercel AI Gateway models API"),
     ]
@@ -87,8 +91,6 @@ def _model_from_row(row: dict[str, Any], document: RawDocument) -> ModelPricing 
         "released",
         "owned_by",
         "description",
-        "context_window",
-        "max_tokens",
         "type",
         "tags",
     )
@@ -101,6 +103,9 @@ def _model_from_row(row: dict[str, Any], document: RawDocument) -> ModelPricing 
     metadata["source_model_id"] = model_id
     if other_pricing:
         metadata["source_other_pricing"] = other_pricing
+
+    modalities = row.get("modalities")
+    input_modalities = modalities.get("input") if isinstance(modalities, dict) else None
 
     return ModelPricing(
         id=model_id,
@@ -115,6 +120,11 @@ def _model_from_row(row: dict[str, Any], document: RawDocument) -> ModelPricing 
             cache_write_long=None,
             implicit_cache_read=None,
         ),
+        limits=ModelLimits(
+            context_tokens=optional_token_count(row.get("context_window")),
+            max_output_tokens=optional_token_count(row.get("max_tokens")),
+        ),
+        input_modalities=map_modalities(input_modalities, _MODALITIES) if input_modalities else None,
         metadata=metadata,
     )
 

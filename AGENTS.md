@@ -16,7 +16,7 @@ This Python package uses a `src/` layout. The CLI entry point is `src/models_pri
 
 ## Coding Style & Naming Conventions
 
-Use modern Python with type-oriented, explicit code. Keep modules focused by responsibility: fetching and parsing helpers belong in `core/`, provider-specific logic belongs in `plugins/`, and CLI concerns belong in `cli.py`. Name provider modules after the provider id, for example `openai.py`. Plugin modules should expose a `Plugin` class with `provider_id`, `provider_name`, `homepage`, `sources`, `fetch()`, and `parse()`.
+Use modern Python with type-oriented, explicit code. Keep modules focused by responsibility: fetching and parsing helpers belong in `core/`, provider-specific logic belongs in `plugins/`, and CLI concerns belong in `cli.py`. Name provider modules after the provider id, for example `openai.py`. Plugin modules should expose a `Plugin` class with `provider_id`, `provider_name`, `homepage`, `sources`, `models_dev_providers`, `fetch()`, and `parse()`. `models_dev_providers` lists the models.dev provider ids used to fill limits and input modalities the provider does not publish.
 
 Prefer snake_case for functions, variables, and modules. Keep formatting consistent: 4-space indentation, concise imports, and readable Pydantic model usage. Do not introduce browser automation dependencies; plugins should use public JSON, CSV, Markdown, HTML parsing, or stable regular expressions.
 

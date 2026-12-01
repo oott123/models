@@ -1,11 +1,14 @@
 from __future__ import annotations
 
 import re
+
 from models_pricing.core.fetch import RawDocument
-from models_pricing.core.normalize import normalize_model_id, parse_amount
+from models_pricing.core.normalize import map_modalities, normalize_model_id, optional_token_count, parse_amount
 from models_pricing.core.plugin import PluginContext
 from models_pricing.core.schema import (
     FlatPrice,
+    Modality,
+    ModelLimits,
     ModelPricing,
     PriceSet,
     PriceTier,
@@ -16,25 +19,34 @@ from models_pricing.core.schema import (
 from models_pricing.plugins._table import extract_html_or_markdown_tables
 
 PRICING_URL = "https://platform.xiaomimimo.com/docs/en-US/price/pay-as-you-go"
+MODELS_URL = "https://platform.xiaomimimo.com/api/v1/models"
+_MODEL_ID_PREFIX = "xiaomi/"
+_MODALITIES: dict[str, Modality] = {"text": "text", "image": "image", "video": "video", "audio": "audio"}
 
 
 class Plugin:
     provider_id = "xiaomi"
     provider_name = "Xiaomi MiMo"
     homepage = "https://platform.xiaomimimo.com"
+    models_dev_providers: tuple[str, ...] = ("xiaomi",)
     sources = [
         PricingSource(url=PRICING_URL, description="Xiaomi MiMo pricing and rate limits documentation"),
+        PricingSource(url=MODELS_URL, description="Xiaomi MiMo public model list API"),
     ]
 
     def fetch(self, context: PluginContext) -> list[RawDocument]:
-        return [context.fetch.get_text(PRICING_URL, cache_key="xiaomi-pricing")]
+        return [
+            context.fetch.get_text(PRICING_URL, cache_key="xiaomi-pricing"),
+            context.fetch.get_text(MODELS_URL, cache_key="xiaomi-models"),
+        ]
 
     def parse(
         self,
         documents: list[RawDocument],
         context: PluginContext,
     ) -> ProviderPricing:
-        document = documents[0]
+        document = next(item for item in documents if item.url != MODELS_URL)
+        capabilities = _capabilities(next((item for item in documents if item.url == MODELS_URL), None))
         tables = extract_html_or_markdown_tables(document.content)
         pricing_tables: list[list[_ParsedRow]] = []
         for table in tables:
@@ -52,7 +64,12 @@ class Plugin:
 
         models = []
         for row in domestic_rows:
-            model = _model_from_row(row, document, overseas_by_model.get(row.model_id))
+            model = _model_from_row(
+                row,
+                document,
+                overseas_by_model.get(row.model_id),
+                capabilities.get(row.model_id),
+            )
             if _has_token_pricing(model.prices):
                 models.append(model)
 
@@ -197,7 +214,38 @@ def _price_tier(value: str, min_input_tokens: int, max_input_tokens: int | None)
     )
 
 
-def _model_from_row(row: _ParsedRow, document: RawDocument, overseas_row: _ParsedRow | None) -> ModelPricing:
+def _capabilities(document: RawDocument | None) -> dict[str, tuple[ModelLimits, list[Modality] | None]]:
+    if document is None:
+        return {}
+    payload = document.json()
+    rows = payload.get("data") if isinstance(payload, dict) else None
+    if not isinstance(rows, list):
+        raise ValueError("expected Xiaomi model list data array")
+
+    capabilities: dict[str, tuple[ModelLimits, list[Modality] | None]] = {}
+    for row in rows:
+        source_id = row["id"]
+        if not source_id.startswith(_MODEL_ID_PREFIX):
+            raise ValueError(f"unexpected Xiaomi model id {source_id!r}")
+        # architecture.modality collapses inputs to "text->text" even for
+        # models that list image input, so only input_modalities is used.
+        input_modalities = row["architecture"].get("input_modalities")
+        capabilities[normalize_model_id(source_id.removeprefix(_MODEL_ID_PREFIX))] = (
+            ModelLimits(
+                context_tokens=optional_token_count(row.get("context_length")),
+                max_output_tokens=optional_token_count(row.get("max_output_length")),
+            ),
+            map_modalities(input_modalities, _MODALITIES) if input_modalities else None,
+        )
+    return capabilities
+
+
+def _model_from_row(
+    row: _ParsedRow,
+    document: RawDocument,
+    overseas_row: _ParsedRow | None,
+    capabilities: tuple[ModelLimits, list[Modality] | None] | None,
+) -> ModelPricing:
     prices = PriceSet(
         input=_price_from_tiers(row.input_tiers, document, "Input (Cache Miss)"),
         output=_price_from_tiers(row.output_tiers, document, "Output"),
@@ -226,12 +274,15 @@ def _model_from_row(row: _ParsedRow, document: RawDocument, overseas_row: _Parse
             },
         }
 
+    limits, input_modalities = capabilities if capabilities is not None else (ModelLimits(), None)
     return ModelPricing(
         id=row.model_id,
         name=row.model_name,
         aliases=[],
         currency=row.currency,
         prices=prices,
+        limits=limits,
+        input_modalities=input_modalities,
         metadata=metadata,
     )
 

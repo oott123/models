@@ -24,6 +24,7 @@ class Plugin:
     provider_id = "stepfun"
     provider_name = "StepFun"
     homepage = "https://platform.stepfun.com"
+    models_dev_providers: tuple[str, ...] = ("stepfun",)
     sources = [
         PricingSource(url=PRICING_URL, description="StepFun pricing and rate limits documentation"),
     ]

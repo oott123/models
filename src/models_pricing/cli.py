@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import sys
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated
@@ -10,6 +11,7 @@ import typer
 
 from models_pricing.core.export import build_export, run_plugin, write_export
 from models_pricing.core.fetch import FetchClient
+from models_pricing.core.models_dev import ModelsDevStatus, enrich_provider, load_models_dev
 from models_pricing.core.plugin import PluginContext, PluginStatus, select_plugins
 
 app = typer.Typer(no_args_is_help=True)
@@ -66,8 +68,33 @@ def export(
         else:
             typer.echo(f"{result.provider_id}: {result.status.value}: {result.error}", err=True)
 
-    if strict and any(result.status is not PluginStatus.SUCCESS for result in results):
+    models_dev = load_models_dev(context)
+    if models_dev.status is ModelsDevStatus.SUCCESS:
+        typer.echo("models-dev: success", err=True)
+    else:
+        typer.echo(f"models-dev: {models_dev.status.value}: {models_dev.error}", err=True)
+
+    if strict and (
+        any(result.status is not PluginStatus.SUCCESS for result in results)
+        or models_dev.status is not ModelsDevStatus.SUCCESS
+    ):
         raise typer.Exit(code=1)
+
+    if models_dev.catalog is not None:
+        plugins_by_id = {plugin.provider_id: plugin for plugin in selected}
+        results = [
+            replace(
+                result,
+                pricing=enrich_provider(
+                    result.pricing,
+                    models_dev.catalog,
+                    plugins_by_id[result.provider_id].models_dev_providers,
+                ),
+            )
+            if result.pricing is not None
+            else result
+            for result in results
+        ]
 
     pricing_export = build_export(results, generated_at=retrieved_at)
     content = write_export(pricing_export, output, pretty=pretty)

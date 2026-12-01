@@ -4,10 +4,11 @@ import re
 from decimal import Decimal
 
 from models_pricing.core.fetch import RawDocument
-from models_pricing.core.normalize import normalize_model_id, parse_amount
+from models_pricing.core.normalize import normalize_model_id, parse_amount, parse_token_count
 from models_pricing.core.plugin import PluginContext
 from models_pricing.core.schema import (
     FlatPrice,
+    ModelLimits,
     ModelPricing,
     PriceSet,
     PriceTier,
@@ -18,8 +19,11 @@ from models_pricing.core.schema import (
 from models_pricing.plugins._table import extract_html_or_markdown_tables
 
 PRICING_URL = "https://platform.minimaxi.com/docs/pricing/overview.md"
+TEXT_GENERATION_URL = "https://platform.minimaxi.com/docs/guides/text-generation.md"
 
 _MODEL_COLUMN = "模型"
+_CONTEXT_TABLE_MODEL_COLUMN = "模型名称"
+_CONTEXT_COLUMN = "上下文窗口"
 
 # Language-model price columns, matched by header prefix because upstream appends
 # the billing unit to each title ("输入价格  元/百万 tokens").
@@ -42,25 +46,37 @@ class Plugin:
     provider_id = "minimax"
     provider_name = "MiniMax"
     homepage = "https://platform.minimaxi.com"
+    models_dev_providers: tuple[str, ...] = ("minimax-cn", "minimax")
     sources = [
         PricingSource(url=PRICING_URL, description="MiniMax pay-as-you-go pricing documentation"),
+        PricingSource(url=TEXT_GENERATION_URL, description="MiniMax text generation model overview"),
     ]
 
     def fetch(self, context: PluginContext) -> list[RawDocument]:
-        return [context.fetch.get_text(PRICING_URL, cache_key="minimax-pricing-overview")]
+        return [
+            context.fetch.get_text(PRICING_URL, cache_key="minimax-pricing-overview"),
+            context.fetch.get_text(TEXT_GENERATION_URL, cache_key="minimax-text-generation"),
+        ]
 
     def parse(
         self,
         documents: list[RawDocument],
         context: PluginContext,
     ) -> ProviderPricing:
-        document = documents[0]
+        document = next(document for document in documents if document.url == PRICING_URL)
         models: dict[str, ModelPricing] = {}
         for table in extract_html_or_markdown_tables(_language_section(document.content)):
             if not _is_text_pricing_table(table):
                 continue
             for model in _models_from_table(table, document):
                 models.setdefault(model.id, model)
+
+        for text_generation in (document for document in documents if document.url == TEXT_GENERATION_URL):
+            for model_id, context_tokens in _context_windows(text_generation).items():
+                if model_id in models:
+                    models[model_id] = models[model_id].model_copy(
+                        update={"limits": ModelLimits(context_tokens=context_tokens)}
+                    )
 
         return ProviderPricing(
             id=self.provider_id,
@@ -76,6 +92,20 @@ class Plugin:
             ],
             models=list(models.values()),
         )
+
+
+def _context_windows(document: RawDocument) -> dict[str, int]:
+    windows: dict[str, int] = {}
+    for table in extract_html_or_markdown_tables(document.content):
+        for row in table:
+            cells = {_normalize_header(header): value for header, value in row.items()}
+            if _CONTEXT_TABLE_MODEL_COLUMN not in cells or _CONTEXT_COLUMN not in cells:
+                continue
+            model_name = cells[_CONTEXT_TABLE_MODEL_COLUMN].replace("**", "").replace("`", "").strip()
+            windows[normalize_model_id(model_name)] = parse_token_count(cells[_CONTEXT_COLUMN])
+    if not windows:
+        raise ValueError("expected MiniMax model table with a 上下文窗口 column")
+    return windows
 
 
 def _language_section(content: str) -> str:

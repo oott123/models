@@ -15,7 +15,9 @@ _RETRY_BACKOFF_SECONDS = 1.0
 
 
 class FetchError(RuntimeError):
-    pass
+    def __init__(self, message: str, *, status_code: int | None = None) -> None:
+        super().__init__(message)
+        self.status_code = status_code
 
 
 def _is_retryable(exc: httpx.HTTPError) -> bool:
@@ -78,11 +80,15 @@ class FetchClient:
                 break
             except httpx.HTTPError as exc:
                 if attempt >= _RETRY_ATTEMPTS or not _is_retryable(exc):
-                    raise FetchError(f"failed to fetch {url}: {exc}") from exc
+                    status_code = exc.response.status_code if isinstance(exc, httpx.HTTPStatusError) else None
+                    raise FetchError(f"failed to fetch {url}: {exc}", status_code=status_code) from exc
                 time.sleep(_RETRY_BACKOFF_SECONDS * attempt)
 
+        # Documents keep the requested URL rather than the post-redirect one:
+        # plugins identify documents by the URLs they declare, and providers
+        # move docs between hosts (platform.minimaxi.com -> platform.minimax.cn).
         document = RawDocument(
-            url=str(response.url),
+            url=url,
             content=response.text,
             retrieved_at=datetime.now(UTC),
             content_type=response.headers.get("content-type"),
@@ -122,7 +128,7 @@ class FetchClient:
         if age.total_seconds() > self.cache_ttl:
             return None
         return RawDocument(
-            url=payload.get("url", url),
+            url=url,
             content=payload["content"],
             retrieved_at=retrieved_at,
             content_type=payload.get("content_type"),

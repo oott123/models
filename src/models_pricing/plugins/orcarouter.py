@@ -5,10 +5,11 @@ from typing import Any
 from urllib.parse import quote, unquote
 
 from models_pricing.core.fetch import FetchError, RawDocument
-from models_pricing.core.normalize import normalize_model_id
+from models_pricing.core.normalize import map_modalities, normalize_model_id, optional_token_count
 from models_pricing.core.plugin import PluginContext
 from models_pricing.core.schema import (
     FlatPrice,
+    ModelLimits,
     ModelPricing,
     PriceSet,
     PriceTier,
@@ -19,6 +20,8 @@ from models_pricing.core.schema import (
 
 PRICING_URL = "https://api.orcarouter.ai/api/pricing"
 DETAIL_URL_PREFIX = "https://www.orcarouter.ai/api/public/models"
+# OrcaRouter lists document input as "file"; it is mapped to the PDF modality.
+_MODALITIES = {"text": "text", "image": "image", "video": "video", "audio": "audio", "pdf": "pdf", "file": "pdf"}
 # Per-model detail documents carry the authoritative tiered prices, but the
 # endpoint regularly takes 20-40s to answer. The default 20s client timeout
 # would drop them and silently fall back to ratio-derived flat prices, which
@@ -32,6 +35,7 @@ class Plugin:
     provider_id = "orcarouter"
     provider_name = "OrcaRouter"
     homepage = "https://www.orcarouter.ai"
+    models_dev_providers: tuple[str, ...] = ("orcarouter",)
     sources = [
         PricingSource(url=PRICING_URL, description="OrcaRouter model pricing API"),
     ]
@@ -140,10 +144,6 @@ def _model_from_row(
             "description",
             "owner_by",
             "supported_endpoint_types",
-            "context_length",
-            "max_completion_tokens",
-            "input_modalities",
-            "output_modalities",
             "quality_score",
             "is_flagship",
             "is_featured",
@@ -163,22 +163,25 @@ def _model_from_row(
             "group_ratio": group_ratio,
         }
     )
+    context_tokens = optional_token_count(row.get("context_length"))
+    max_output_tokens = optional_token_count(row.get("max_completion_tokens"))
     if detail is not None:
         detail_data = _detail_data(detail)
         if detail_data is not None:
-            metadata.update(
-                {
-                    "context_window": detail_data.get("context_window"),
-                    "max_output": detail_data.get("max_output"),
-                    "detail_url": detail.url,
-                }
-            )
+            # The detail payload is the per-model source; its limits replace
+            # the list values.
+            context_tokens = optional_token_count(detail_data.get("context_window"))
+            max_output_tokens = optional_token_count(detail_data.get("max_output"))
+            metadata["detail_url"] = detail.url
+    input_modalities = row.get("input_modalities")
     return ModelPricing(
         id=normalize_model_id(model_name),
         name=str(row.get("display_name") or model_name).strip(),
         aliases=[],
         currency="USD",
         prices=prices,
+        limits=ModelLimits(context_tokens=context_tokens, max_output_tokens=max_output_tokens),
+        input_modalities=map_modalities(input_modalities, _MODALITIES) if input_modalities else None,
         metadata=metadata,
     )
 

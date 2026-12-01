@@ -4,9 +4,12 @@ import re
 from decimal import Decimal
 
 from models_pricing.core.fetch import RawDocument
+from models_pricing.core.normalize import map_modalities, normalize_model_id
 from models_pricing.core.plugin import PluginContext
 from models_pricing.core.schema import (
     FlatPrice,
+    Modality,
+    ModelLimits,
     ModelPricing,
     PriceSet,
     PriceTier,
@@ -19,6 +22,37 @@ from models_pricing.core.schema import (
 # Markdown export; the `.md.txt` suffix returns that Markdown for any Accept
 # header.
 PRICING_URL = "https://ai.google.dev/gemini-api/docs/pricing.md.txt"
+MODELS_URL = "https://ai.google.dev/gemini-api/docs/models.md.txt"
+MODEL_PAGE_URL_PREFIX = "https://ai.google.dev/gemini-api/docs/models/"
+_MODEL_PAGE_LINK = re.compile(r"\]\(/docs/models/(?P<slug>[\w.-]+)\)")
+
+# Model pages describe each model code in a property table. Older pages state
+# "Input token limit" / "Output token limit"; newer ones state a unified
+# context window and a "Max output" whose first figure is the default
+# synchronous limit (the larger long-decode limit needs an opt-in).
+_MODEL_CODE = re.compile(r"Model code.*?`(?P<id>[^`]+)`")
+_INPUTS = re.compile(r"\*\*Inputs?\*\* (?P<value>.*?) \*\*Output\*\*")
+_LIMIT_LABELS = (
+    ("Input token limit", "max_input_tokens"),
+    ("Output token limit", "max_output_tokens"),
+    ("Context window (unified input and output token limit)", "context_tokens"),
+    ("Max output", "max_output_tokens"),
+)
+_PARENTHETICAL = re.compile(r"\s*\([^)]*\)")
+_MODALITY_SEPARATOR = re.compile(r",\s*(?:and\s+)?|\s+and\s+")
+_MODALITIES: dict[str, Modality] = {
+    "text": "text",
+    "image": "image",
+    "images": "image",
+    "video": "video",
+    "audio": "audio",
+    "pdf": "pdf",
+    # Genie world models take a starting frame described by its aspect ratio.
+    "16:9 reference image": "image",
+}
+# Genie world models also list user controls as inputs; they are not content
+# modalities.
+_CONTROL_INPUTS = {"keyboard", "camera controls"}
 
 # Each model family is one `## ` section whose heading carries an `{% id=... %}`
 # marker and whose body lists the model ids as inline-code links.
@@ -80,19 +114,28 @@ class Plugin:
     provider_id = "google"
     provider_name = "Google"
     homepage = "https://ai.google.dev"
+    models_dev_providers: tuple[str, ...] = ("google",)
     sources = [
         PricingSource(url=PRICING_URL, description="Gemini Developer API pricing page"),
+        PricingSource(url=MODELS_URL, description="Gemini Developer API models overview"),
     ]
 
     def fetch(self, context: PluginContext) -> list[RawDocument]:
-        return [context.fetch.get_text(PRICING_URL, cache_key="google-pricing")]
+        pricing = context.fetch.get_text(PRICING_URL, cache_key="google-pricing")
+        index = context.fetch.get_text(MODELS_URL, cache_key="google-models")
+        pages = [
+            context.fetch.get_text(f"{MODEL_PAGE_URL_PREFIX}{slug}.md.txt", cache_key=f"google-model-{slug}")
+            for slug in _model_page_slugs(index.content)
+        ]
+        return [pricing, index, *pages]
 
     def parse(
         self,
         documents: list[RawDocument],
         context: PluginContext,
     ) -> ProviderPricing:
-        document = documents[0]
+        document = next(document for document in documents if document.url == PRICING_URL)
+        pages = [document for document in documents if document.url.startswith(MODEL_PAGE_URL_PREFIX)]
         models: list[ModelPricing] = []
         for name, body in _sections(document.content):
             table = _standard_table(body)
@@ -112,6 +155,8 @@ class Plugin:
                         metadata={"source_model_name": name},
                     )
                 )
+        if pages:
+            models = _with_model_page_details(models, pages)
 
         return ProviderPricing(
             id=self.provider_id,
@@ -127,6 +172,57 @@ class Plugin:
             ],
             models=models,
         )
+
+
+def _model_page_slugs(index: str) -> list[str]:
+    return list(dict.fromkeys(match.group("slug") for match in _MODEL_PAGE_LINK.finditer(index)))
+
+
+def _with_model_page_details(models: list[ModelPricing], pages: list[RawDocument]) -> list[ModelPricing]:
+    # Pages also cover unpriced models (e.g. Genie world-model controls) whose
+    # property wording does not fit the schema, so only priced codes are parsed.
+    priced = {normalize_model_id(model.id) for model in models}
+    details: dict[str, tuple[ModelLimits, list[Modality] | None]] = {}
+    for page in pages:
+        for _name, body in _sections(page.content):
+            flat = " ".join(_SECTION_MARKER.sub("", body).split())
+            code = _MODEL_CODE.search(flat)
+            if code is None or normalize_model_id(code.group("id")) not in priced:
+                continue
+            details[normalize_model_id(code.group("id"))] = (_model_limits(flat), _input_modalities(flat))
+
+    enriched: list[ModelPricing] = []
+    for model in models:
+        detail = details.get(normalize_model_id(model.id))
+        if detail is not None:
+            model = model.model_copy(update={"limits": detail[0], "input_modalities": detail[1]})
+        enriched.append(model)
+    return enriched
+
+
+def _model_limits(flat: str) -> ModelLimits:
+    limits: dict[str, int | None] = {}
+    for label, field in _LIMIT_LABELS:
+        marker = f"**{label}**"
+        if marker not in flat:
+            continue
+        match = re.compile(re.escape(marker) + r"\s*(?P<amount>\d[\d,]*)").search(flat)
+        if match is None:
+            raise ValueError(f"no token count after Gemini {label!r}")
+        amount = int(match.group("amount").replace(",", ""))
+        # A zero limit (e.g. Gemini Decision answers fixed options) means the
+        # model publishes no token limit for that side.
+        limits[field] = amount or None
+    return ModelLimits(**limits)
+
+
+def _input_modalities(flat: str) -> list[Modality] | None:
+    match = _INPUTS.search(flat)
+    if match is None:
+        return None
+    value = _PARENTHETICAL.sub("", match.group("value"))
+    words = (word.strip().lower() for word in _MODALITY_SEPARATOR.split(value))
+    return map_modalities((word for word in words if word not in _CONTROL_INPUTS), _MODALITIES)
 
 
 def _sections(markdown: str) -> list[tuple[str, str]]:

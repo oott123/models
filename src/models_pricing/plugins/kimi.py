@@ -6,7 +6,7 @@ from datetime import datetime
 from models_pricing.core.fetch import RawDocument
 from models_pricing.core.normalize import normalize_model_id, parse_amount
 from models_pricing.core.plugin import PluginContext
-from models_pricing.core.schema import FlatPrice, ModelPricing, PriceSet, PricingSource, ProviderPricing
+from models_pricing.core.schema import FlatPrice, ModelLimits, ModelPricing, PriceSet, PricingSource, ProviderPricing
 
 # Kimi's Markdown export (`pricing/chat.md`) now emits every pricing DocTable as
 # an empty `<table>` shell: the row data only survives in the React Server
@@ -29,6 +29,7 @@ class Plugin:
     provider_id = "kimi"
     provider_name = "Kimi"
     homepage = "https://platform.kimi.com"
+    models_dev_providers: tuple[str, ...] = ("moonshotai-cn", "moonshotai")
     sources = [
         PricingSource(url=PRICING_URL, description="Kimi model pricing documentation"),
     ]
@@ -91,8 +92,6 @@ def _models_from_document(document: RawDocument) -> list[ModelPricing]:
                 "source_model_name": model_name,
                 "source_columns": cells,
             }
-            if context_window is not None:
-                metadata["context_window_tokens"] = context_window
 
             prices = PriceSet()
             for header, (field, label) in _PRICE_COLUMNS.items():
@@ -104,6 +103,7 @@ def _models_from_document(document: RawDocument) -> list[ModelPricing]:
                 aliases=[],
                 currency="CNY",
                 prices=prices,
+                limits=ModelLimits(context_tokens=context_window),
                 metadata=metadata,
             )
     return list(models.values())

@@ -1,0 +1,533 @@
+{
+  "data": [
+    {
+      "id": "xiaomi/mimo-v2-flash",
+      "canonical_slug": "xiaomi/mimo-v2-flash", 
+      "hugging_face_id": "", 
+      "name": "Xiaomi MiMo：MiMo-V2-Flash",
+      "created": 1765324800,
+      "description": "MiMo-V2-Flash is an open-source foundation language model developed by Xiaomi. It is a Mixture-of-Experts model with 309B total parameters and 15B active parameters, adopting hybrid attention architecture. MiMo-V2-Flash supports a hybrid-thinking toggle and a 256K context window, and excels at reasoning, coding, and agent scenarios. On SWE-bench Verified and SWE-bench Multilingual, MiMo-V2-Flash ranks as the top #1 open-source model globally, delivering performance comparable to Claude Sonnet 4.5 while costing only about 3.5% as much.",
+      "context_length": 262144,
+      "max_output_length": 65536,
+      "architecture": {
+        "modality": "text->text",
+        "input_modalities": [
+          "text"
+        ],
+        "output_modalities": [
+          "text"
+        ],
+        "quantization": "FP8", 
+        "tokenizer": "Byte-Level Byte-Pair Encoding (BBPE)"
+      },
+        "instruct_type": null, 
+      "pricing": {
+        "prompt": "0.0000001",
+        "completion": "0.0000003",
+        "input_cache_read": "0.00000001"
+      },
+      "top_provider": {
+         "context_length": 262144,
+         "is_moderated": true 
+      },
+      "per_request_limits": null, 
+      "supported_parameters": [
+        "max_tokens", 
+        "temperature", 
+        "n",  
+        "top_p", 
+        "stop", 
+        "stream",
+        "response_format", 
+        "tools", 
+        "tool_choice", 
+        "reasoning", 
+        "include_reasoning", 
+        "frequency_penalty", 
+        "presence_penalty" 
+      ],
+      "supported_features": [
+        "tools"
+      ],
+      "default_parameters": {
+        "temperature": 1.0,
+        "top_p": 0.95,
+        "frequency_penalty": 0 
+      },
+      "datacenters": [
+        {
+          "country_code": "SG" 
+        },
+        {
+          "country_code": "NL" 
+        }
+      ]
+    },
+    {
+      "id": "xiaomi/mimo-v2-pro",
+      "canonical_slug": "xiaomi/mimo-v2-pro",
+      "hugging_face_id": "",
+      "name": "Xiaomi MiMo:MiMo-V2-Pro",
+      "created": 1773842400,
+      "description": "MiMo-V2-Pro is Xiaomi's flagship foundation model, featuring over 1T total parameters and a 1M context length, deeply optimized for agentic scenarios. It is highly adaptable to general agent frameworks like OpenClaw. It ranks among the global top tier in the standard PinchBench and ClawBench benchmarks, with perceived performance approaching that of Opus 4.6. MiMo-V2-Pro is designed to serve as the brain of agent systems, orchestrating complex workflows, driving production engineering tasks, and delivering results reliably.",
+      "context_length": 1048576,
+      "max_output_length": 131072,
+      "architecture": {
+        "modality": "text->text",
+        "input_modalities": [
+          "text",
+          "image"
+        ],
+        "output_modalities": [
+          "text"
+        ],
+        "quantization": "FP8",
+        "tokenizer": "Byte-Level Byte-Pair Encoding (BBPE)"
+      },
+      "instruct_type": null,
+      "pricing": [
+        {
+          "prompt": "0.000001",
+          "completion": "0.000003",
+          "input_cache_read": "0.0000002"
+        },
+        {
+          "prompt": "0.000002",
+          "completion": "0.000006",
+          "input_cache_read": "0.0000004",
+          "min_context": 256000
+        }
+      ],
+      "top_provider": {
+        "context_length": 1048576,
+        "is_moderated": true
+      },
+      "per_request_limits": null,
+      "supported_parameters": [
+        "max_tokens",
+        "temperature",
+        "n",
+        "top_p",
+        "stop",
+        "stream",
+        "response_format",
+        "tools",
+        "tool_choice",
+        "reasoning",
+        "include_reasoning",
+        "frequency_penalty",
+        "presence_penalty"
+      ],
+      "supported_features": [
+        "tools"
+      ],
+      "default_parameters": {
+        "temperature": 1.0,
+        "top_p": 0.95,
+        "frequency_penalty": 0
+      },
+      "datacenters": [
+        {
+          "country_code": "SG"
+        },
+        {
+          "country_code": "NL"
+        }
+      ]
+    },
+    {
+      "id": "xiaomi/mimo-v2-omni",
+      "canonical_slug": "xiaomi/mimo-v2-omni",
+      "hugging_face_id": "",
+      "name": "Xiaomi MiMo:MiMo-V2-Omni",
+      "created": 1773842400,
+      "description": "MiMo-V2-Omni is a frontier omni-modal model that natively processes image, video, and audio inputs within a unified architecture. It combines strong multimodal perception with agentic capability — visual grounding, multi-step planning, tool use, and code execution — making it well-suited for complex real-world tasks that span modalities. 256K context window.",
+      "context_length": 262144,
+      "max_output_length": 65536,
+      "architecture": {
+        "modality": "any->text",
+        "input_modalities": [
+          "text",
+          "image",
+          "video",
+          "audio"
+        ],
+        "output_modalities": [
+          "text"
+        ],
+        "quantization": "FP8",
+        "tokenizer": "Byte-Level Byte-Pair Encoding (BBPE)"
+      },
+      "instruct_type": null,
+      "pricing": {
+        "prompt": "0.0000004",
+        "completion": "0.000002",
+        "input_cache_read": "0.00000008"
+      },
+      "top_provider": {
+        "context_length": 262144,
+        "is_moderated": true
+      },
+      "per_request_limits": null,
+      "supported_parameters": [
+        "max_tokens",
+        "temperature",
+        "n",
+        "top_p",
+        "stop",
+        "stream",
+        "response_format",
+        "tools",
+        "tool_choice",
+        "reasoning",
+        "include_reasoning",
+        "frequency_penalty",
+        "presence_penalty"
+      ],
+      "supported_features": [
+        "tools"
+      ],
+      "default_parameters": {
+        "temperature": 1.0,
+        "top_p": 0.95,
+        "frequency_penalty": 0
+      },
+      "datacenters": [
+        {
+          "country_code": "SG"
+        },
+        {
+          "country_code": "NL"
+        }
+      ]
+    },
+    {
+      "id": "xiaomi/mimo-v2.5-pro",
+      "canonical_slug": "xiaomi/mimo-v2.5-pro",
+      "hugging_face_id": "",
+      "name": "Xiaomi MiMo:mimo-v2.5-pro",
+      "created": 1776873600,
+      "description": "MiMo-V2.5-Pro is the latest flagship model released by Xiaomi. Compared to its predecessor, it delivers significant improvements in general agentic capabilities, complex software engineering, and long-horizon tasks, ranking top on benchmarks such as ClawEval, GDPVal, and SWE-bench Pro. It can independently and fully autonomously complete professional tasks that would take human experts days or even weeks, involving more than a thousand tool calls. Its context length of up to 1M makes it ideally suited for integration with various agent frameworks.",
+      "context_length": 1048576,
+      "max_output_length": 131072,
+      "architecture": {
+        "modality": "text->text",
+        "input_modalities": [
+          "text",
+          "image"
+        ],
+        "output_modalities": [
+          "text"
+        ],
+        "quantization": "FP8",
+        "tokenizer": "Byte-Level Byte-Pair Encoding (BBPE)"
+      },
+      "instruct_type": null,
+      "pricing": {
+        "prompt": "0.000000435",
+        "completion": "0.00000087",
+        "input_cache_read": "0.0000000036"
+      },
+      "top_provider": {
+        "context_length": 1048576,
+        "is_moderated": true
+      },
+      "per_request_limits": null,
+      "supported_parameters": [
+        "max_tokens",
+        "temperature",
+        "n",
+        "top_p",
+        "stop",
+        "stream",
+        "response_format",
+        "tools",
+        "tool_choice",
+        "reasoning",
+        "include_reasoning",
+        "frequency_penalty",
+        "presence_penalty"
+      ],
+      "supported_features": [
+        "tools"
+      ],
+      "default_parameters": {
+        "temperature": 1.0,
+        "top_p": 0.95,
+        "frequency_penalty": 0
+      },
+      "datacenters": [
+        {
+          "country_code": "SG"
+        },
+        {
+          "country_code": "NL"
+        }
+      ]
+    },
+    {
+      "id": "xiaomi/mimo-v2.5",
+      "canonical_slug": "xiaomi/mimo-v2.5",
+      "hugging_face_id": "",
+      "name": "Xiaomi MiMo:mimo-v2.5",
+      "created": 1776873600,
+      "description": "MiMo-V2.5 is a native omnimodal model by Xiaomi. It delivers Pro-level agentic performance at roughly half  the inference cost, while surpassing MiMo-V2-Omni in multimodal perception across image and video understanding tasks. Its 1M context window supports complete documents, extended conversations, and complex task contexts in a single pass, making it ideal for integration with agent frameworks where strong reasoning, rich perception, and cost efficiency all matter.",
+      "context_length": 1048576,
+      "max_output_length": 131072,
+      "architecture": {
+        "modality": "any->text",
+        "input_modalities": [
+          "text",
+          "image",
+          "video",
+          "audio"
+        ],
+        "output_modalities": [
+          "text"
+        ],
+        "quantization": "FP8",
+        "tokenizer": "Byte-Level Byte-Pair Encoding (BBPE)"
+      },
+      "instruct_type": null,
+      "pricing": {
+        "prompt": "0.00000014",
+        "completion": "0.00000028",
+        "input_cache_read": "0.0000000028"
+      },
+      "top_provider": {
+        "context_length": 1048576,
+        "is_moderated": true
+      },
+      "per_request_limits": null,
+      "supported_parameters": [
+        "max_tokens",
+        "temperature",
+        "n",
+        "top_p",
+        "stop",
+        "stream",
+        "response_format",
+        "tools",
+        "tool_choice",
+        "reasoning",
+        "include_reasoning",
+        "frequency_penalty",
+        "presence_penalty"
+      ],
+      "supported_features": [
+        "tools"
+      ],
+      "default_parameters": {
+        "temperature": 1.0,
+        "top_p": 0.95,
+        "frequency_penalty": 0
+      },
+      "datacenters": [
+        {
+          "country_code": "SG"
+        },
+        {
+          "country_code": "NL"
+        }
+      ]
+    },
+    {
+      "id": "xiaomi/mimo-v2.6-pro",
+      "canonical_slug": "xiaomi/mimo-v2.6-pro",
+      "hugging_face_id": "",
+      "name": "Xiaomi MiMo:mimo-v2.6-pro",
+      "created": 1790006400,
+      "description": "MiMo-V2.6-Pro is the flagship foundation model developed by Xiaomi. Built at a scale of over 1T parameters, it is designed to push the ceiling of capability for the most demanding workloads. The model features a 1M-token context window and native multimodal capabilities. Optimized for agentic workflows, it delivers top-tier performance across coding, visual, general, and research scenarios, excelling at complex, long-horizon tasks with robust generalization across a diverse range of agent harnesses.",
+      "context_length": 1048576,
+      "max_output_length": 131072,
+      "architecture": {
+        "modality": "any->text",
+        "input_modalities": [
+          "text",
+          "image",
+          "video",
+          "audio"
+        ],
+        "output_modalities": [
+          "text"
+        ],
+        "quantization": "FP8",
+        "tokenizer": "Byte-Level Byte-Pair Encoding (BBPE)"
+      },
+      "instruct_type": null,
+      "pricing": {
+        "prompt": "0.000000435",
+        "completion": "0.00000087",
+        "input_cache_read": "0.0000000036"
+      },
+      "top_provider": {
+        "context_length": 1048576,
+        "is_moderated": true
+      },
+      "per_request_limits": null,
+      "supported_parameters": [
+        "max_tokens",
+        "temperature",
+        "n",
+        "top_p",
+        "stop",
+        "stream",
+        "response_format",
+        "tools",
+        "tool_choice",
+        "reasoning",
+        "include_reasoning",
+        "frequency_penalty",
+        "presence_penalty"
+      ],
+      "supported_features": [
+        "tools"
+      ],
+      "default_parameters": {
+        "temperature": 1.0,
+        "top_p": 0.95,
+        "frequency_penalty": 0
+      },
+      "datacenters": [
+        {
+          "country_code": "SG"
+        },
+        {
+          "country_code": "NL"
+        }
+      ]
+    },
+    {
+      "id": "xiaomi/mimo-v2.6-flash",
+      "canonical_slug": "xiaomi/mimo-v2.6-flash",
+      "hugging_face_id": "",
+      "name": "Xiaomi MiMo:mimo-v2.6-flash",
+      "created": 1790006400,
+      "description": "MiMo-V2.6-Flash is an open-source foundation model developed by Xiaomi. Built on a Mixture-of-Experts architecture with 309B total parameters and 15B activated per token, it employs a hybrid attention mechanism for greater computational efficiency. The model features a 1M-token context window and native multimodal capabilities. Optimized for agentic workflows, it delivers strong performance across coding, visual, general, and research scenarios, excelling at complex, long-horizon tasks with robust generalization across a diverse range of agent harnesses.",
+      "context_length": 1048576,
+      "max_output_length": 131072,
+      "architecture": {
+        "modality": "any->text",
+        "input_modalities": [
+          "text",
+          "image",
+          "video",
+          "audio"
+        ],
+        "output_modalities": [
+          "text"
+        ],
+        "quantization": "FP8",
+        "tokenizer": "Byte-Level Byte-Pair Encoding (BBPE)"
+      },
+      "instruct_type": null,
+      "pricing": {
+        "prompt": "0.00000014",
+        "completion": "0.00000028",
+        "input_cache_read": "0.0000000028"
+      },
+      "top_provider": {
+        "context_length": 1048576,
+        "is_moderated": true
+      },
+      "per_request_limits": null,
+      "supported_parameters": [
+        "max_tokens",
+        "temperature",
+        "n",
+        "top_p",
+        "stop",
+        "stream",
+        "response_format",
+        "tools",
+        "tool_choice",
+        "reasoning",
+        "include_reasoning",
+        "frequency_penalty",
+        "presence_penalty"
+      ],
+      "supported_features": [
+        "tools"
+      ],
+      "default_parameters": {
+        "temperature": 1.0,
+        "top_p": 0.95,
+        "frequency_penalty": 0
+      },
+      "datacenters": [
+        {
+          "country_code": "SG"
+        },
+        {
+          "country_code": "NL"
+        }
+      ]
+    },
+    {
+      "id": "xiaomi/mimo-v2.6-pro-ultraspeed",
+      "canonical_slug": "xiaomi/mimo-v2.6-pro-ultraspeed",
+      "hugging_face_id": "",
+      "name": "Xiaomi MiMo:mimo-v2.6-pro-ultraspeed",
+      "created": 1790006400,
+      "description": "MiMo-V2.6-Pro-UltraSpeed is the fast speed edition of Xiaomi's flagship foundation model, MiMo-V2.6-Pro. Built from the same 1T MiMo-V2.6-Pro checkpoint, it matches the original model in quality while delivering roughly 10x the output speed. The model features a 1M-token context window and native multimodal capabilities. Optimized for agentic workflows, it delivers top-tier performance across coding, visual, general, and research scenarios, excelling at complex, long-horizon tasks with robust generalization across a diverse range of agent harnesses.",
+      "context_length": 1048576,
+      "max_output_length": 131072,
+      "architecture": {
+        "modality": "any->text",
+        "input_modalities": [
+          "text",
+          "image",
+          "video",
+          "audio"
+        ],
+        "output_modalities": [
+          "text"
+        ],
+        "quantization": "FP8",
+        "tokenizer": "Byte-Level Byte-Pair Encoding (BBPE)"
+      },
+      "instruct_type": null,
+      "pricing": {
+        "prompt": "0.00000435",
+        "completion": "0.0000087",
+        "input_cache_read": "0.000000036"
+      },
+      "top_provider": {
+        "context_length": 1048576,
+        "is_moderated": true
+      },
+      "per_request_limits": null,
+      "supported_parameters": [
+        "max_tokens",
+        "temperature",
+        "n",
+        "top_p",
+        "stop",
+        "stream",
+        "response_format",
+        "tools",
+        "tool_choice",
+        "reasoning",
+        "include_reasoning",
+        "frequency_penalty",
+        "presence_penalty"
+      ],
+      "supported_features": [
+        "tools"
+      ],
+      "default_parameters": {
+        "temperature": 1.0,
+        "top_p": 0.95,
+        "frequency_penalty": 0
+      },
+      "datacenters": [
+        {
+          "country_code": "SG"
+        },
+        {
+          "country_code": "NL"
+        }
+      ]
+    }
+  ]
+}

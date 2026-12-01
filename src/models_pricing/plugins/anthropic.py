@@ -6,13 +6,28 @@ from decimal import Decimal
 from bs4 import BeautifulSoup
 
 from models_pricing.core.fetch import RawDocument
-from models_pricing.core.normalize import normalize_model_id, normalize_price_per_1m_tokens, parse_amount
+from models_pricing.core.normalize import (
+    normalize_model_id,
+    normalize_price_per_1m_tokens,
+    parse_amount,
+    parse_token_count,
+)
 from models_pricing.core.plugin import PluginContext
-from models_pricing.core.schema import FlatPrice, ModelPricing, PriceSet, PriceTier, PricingSource, ProviderPricing, TieredPrice
+from models_pricing.core.schema import (
+    FlatPrice,
+    ModelLimits,
+    ModelPricing,
+    PriceSet,
+    PriceTier,
+    PricingSource,
+    ProviderPricing,
+    TieredPrice,
+)
 from models_pricing.plugins._table import extract_html_or_markdown_tables
 
 PRICING_URL = "https://platform.claude.com/docs/en/about-claude/pricing.md"
 OPUS_URL = "https://www.anthropic.com/claude/opus"
+MODELS_URL = "https://platform.claude.com/docs/en/about-claude/models/overview.md"
 
 # The docs list prompt-length-dependent models (Claude Haiku 5.5) as two rows
 # such as "Claude Haiku 5.5 (for prompts up to 100,000 tokens)" and
@@ -24,19 +39,26 @@ _PROMPT_LENGTH_SUFFIX = re.compile(
 )
 
 
+# Feature rows of the models overview comparison table -> limit field.
+_COMPARISON_ROWS = {"context window": "context_tokens", "max output": "max_output_tokens"}
+
+
 class Plugin:
     provider_id = "anthropic"
     provider_name = "Anthropic"
     homepage = "https://www.anthropic.com"
+    models_dev_providers: tuple[str, ...] = ("anthropic",)
     sources = [
         PricingSource(url=PRICING_URL, description="Anthropic Claude pricing documentation"),
         PricingSource(url=OPUS_URL, description="Anthropic Claude Opus model page"),
+        PricingSource(url=MODELS_URL, description="Anthropic Claude models overview"),
     ]
 
     def fetch(self, context: PluginContext) -> list[RawDocument]:
         return [
             context.fetch.get_text(PRICING_URL, cache_key="anthropic-pricing"),
             context.fetch.get_text(OPUS_URL, cache_key="anthropic-opus"),
+            context.fetch.get_text(MODELS_URL, cache_key="anthropic-models-overview"),
         ]
 
     def parse(
@@ -48,6 +70,8 @@ class Plugin:
         tiered_rows: dict[str, list[tuple[tuple[int, int | None], dict[str, str], str]]] = {}
         tiered_documents: dict[str, RawDocument] = {}
         for document in documents:
+            if document.url == MODELS_URL:
+                continue
             for table in extract_html_or_markdown_tables(document.content):
                 for row in table:
                     normalized_row = {_normalize_header(key): value for key, value in row.items()}
@@ -92,6 +116,14 @@ class Plugin:
             if merged is not None:
                 models[merged.id] = merged
 
+        overview = next((document for document in documents if document.url == MODELS_URL), None)
+        if overview is not None:
+            limits = _model_limits(overview)
+            models = {
+                model_id: model.model_copy(update={"limits": limits[model_id]}) if model_id in limits else model
+                for model_id, model in models.items()
+            }
+
         document = documents[0]
 
         return ProviderPricing(
@@ -108,6 +140,47 @@ class Plugin:
             ],
             models=list(models.values()),
         )
+
+
+def _model_limits(document: RawDocument) -> dict[str, ModelLimits]:
+    # The overview carries limits in two shapes: a comparison table of the
+    # latest models (one row per feature, one column per model) and a table of
+    # all models with "Capabilities: ..." columns.
+    values: dict[str, dict[str, int]] = {}
+    for table in extract_html_or_markdown_tables(document.content):
+        for row in table:
+            normalized_row = {_normalize_header(key): value for key, value in row.items()}
+            if "capabilities: context window" in normalized_row:
+                _record_limits(
+                    values,
+                    normalized_row.get("model", ""),
+                    normalized_row["capabilities: context window"],
+                    normalized_row.get("capabilities: max output"),
+                )
+                continue
+            label_header, label = next(iter(row.items()))
+            field = _COMPARISON_ROWS.get(_normalize_header(_clean_model_name(label)))
+            if field is None:
+                continue
+            for model_name, value in row.items():
+                if model_name != label_header:
+                    _record_limit(values, model_name, field, value)
+    return {model_id: ModelLimits(**fields) for model_id, fields in values.items()}
+
+
+def _record_limits(values: dict[str, dict[str, int]], model_name: str, context: str, max_output: str | None) -> None:
+    _record_limit(values, model_name, "context_tokens", context)
+    if max_output is not None:
+        _record_limit(values, model_name, "max_output_tokens", max_output)
+
+
+def _record_limit(values: dict[str, dict[str, int]], model_name: str, field: str, value: str) -> None:
+    model_id = normalize_model_id(_clean_model_name(model_name))
+    amount = parse_token_count(value)
+    recorded = values.setdefault(model_id, {})
+    if recorded.get(field, amount) != amount:
+        raise ValueError(f"conflicting {field} for {model_name!r}: {recorded[field]} vs {amount}")
+    recorded[field] = amount
 
 
 def _split_prompt_length_suffix(source_model_name: str) -> tuple[str, tuple[int, int | None] | None]:
@@ -227,7 +300,11 @@ def _amount(value: str | None) -> Decimal | None:
 
 
 def _clean_model_name(value: str) -> str:
-    cleaned = re.sub(r"\s*\(\[deprecated\]\([^)]+\)\)", "", value)
+    # Model cells carry status notes as linked parentheticals, e.g.
+    # "Claude Opus 4.1 ([retired, except on ...](...))" or
+    # "Claude Mythos 5 ([limited availability](...))"; they are not part of the
+    # model name.
+    cleaned = re.sub(r"\s*\(\[[^\]]+\]\([^)]+\)\)", "", value)
     cleaned = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", cleaned)
     return " ".join(cleaned.split())
 

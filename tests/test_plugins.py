@@ -4,12 +4,15 @@ from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
 
+import pytest
+
 from models_pricing.core.fetch import FetchClient, RawDocument
 from models_pricing.core.plugin import PluginContext
 from models_pricing.plugins.anthropic import Plugin as AnthropicPlugin
 from models_pricing.plugins.cursor import Plugin as CursorPlugin
 from models_pricing.plugins.deepseek import Plugin as DeepSeekPlugin
 from models_pricing.plugins.google import Plugin as GooglePlugin
+from models_pricing.plugins.google import _input_modalities as google_input_modalities
 from models_pricing.plugins.kimi import Plugin as KimiPlugin
 from models_pricing.plugins.minimax import Plugin as MinimaxPlugin
 from models_pricing.plugins.openai import Plugin as OpenAIPlugin
@@ -125,6 +128,68 @@ def test_openai_fixture_parse(tmp_path: Path) -> None:
     assert mdx_model.prices.cache_write_long is None
 
 
+
+def test_openai_model_pages_set_limits(tmp_path: Path) -> None:
+    retrieved_at = datetime.now(UTC)
+    documents = [
+        RawDocument(
+            url="https://developers.openai.com/api/docs/pricing.md",
+            content=Path("tests/fixtures/openai/pricing.html").read_text(encoding="utf-8"),
+            retrieved_at=retrieved_at,
+        ),
+        RawDocument(
+            url="https://developers.openai.com/api/docs/models/all.md",
+            content=Path("tests/fixtures/openai/models-all.md").read_text(encoding="utf-8"),
+            retrieved_at=retrieved_at,
+        ),
+        *(
+            RawDocument(
+                url=f"https://developers.openai.com/api/docs/models/{name}.md",
+                content=Path(f"tests/fixtures/openai/models/{name}.md").read_text(encoding="utf-8"),
+                retrieved_at=retrieved_at,
+            )
+            for name in ("gpt-5", "gpt-realtime-2.1", "gpt-image-2")
+        ),
+    ]
+
+    provider = OpenAIPlugin().parse(documents, _context(tmp_path))
+    models = {model.id: model for model in provider.models}
+
+    gpt5 = models["gpt-5"]
+    assert gpt5.limits.context_tokens == 400000
+    assert gpt5.limits.max_input_tokens == 272000
+    assert gpt5.limits.max_output_tokens == 128000
+    assert gpt5.input_modalities == ["text", "image"]
+
+    realtime = models["gpt-realtime-2-1"]
+    assert realtime.limits.context_tokens == 128000
+    assert realtime.limits.max_input_tokens is None
+    assert realtime.limits.max_output_tokens == 32000
+    assert realtime.input_modalities == ["text", "image", "audio"]
+
+    image = models["gpt-image-2"]
+    assert image.limits.context_tokens is None
+    assert image.limits.max_output_tokens is None
+    assert image.input_modalities == ["text", "image"]
+
+    # Dated snapshots have no page of their own and get no official limits.
+    snapshot = models["gpt-4-1-2025-04-14"]
+    assert snapshot.limits.context_tokens is None
+    assert snapshot.input_modalities is None
+
+
+def test_openai_index_lists_model_pages() -> None:
+    from models_pricing.plugins.openai import _indexed_model_ids
+
+    index = RawDocument(
+        url="https://developers.openai.com/api/docs/models/all.md",
+        content=Path("tests/fixtures/openai/models-all.md").read_text(encoding="utf-8"),
+        retrieved_at=datetime.now(UTC),
+    )
+    model_ids = _indexed_model_ids(index)
+    assert {"gpt-5", "gpt-realtime-2.1", "gpt-image-2"} <= set(model_ids)
+    assert "compare" not in model_ids
+
 def test_deepseek_fixture_parse(tmp_path: Path) -> None:
     html = Path("tests/fixtures/deepseek/pricing.html").read_text(encoding="utf-8")
     document = RawDocument(
@@ -143,7 +208,9 @@ def test_deepseek_fixture_parse(tmp_path: Path) -> None:
     assert flash.name == "deepseek-flash"
     assert flash.currency == "CNY"
     assert flash.metadata["model_version"] == "DeepSeek-V4.1-Flash-1017"
-    assert flash.metadata["context_length"] == "1M"
+    assert flash.limits.context_tokens == 1000000
+    assert flash.limits.max_output_tokens == 384000
+    assert flash.input_modalities == ["text", "image"]
     # The page lists peak (高峰时段) and off-peak (空闲时段) prices; the peak
     # price is the nominal one and must win over the halved off-peak figure.
     assert flash.prices.input is not None
@@ -157,6 +224,8 @@ def test_deepseek_fixture_parse(tmp_path: Path) -> None:
     pro = next(model for model in provider.models if model.id == "deepseek-v4-pro")
     assert pro.currency == "CNY"
     assert pro.metadata["model_version"] == "DeepSeek-V4-Pro-0813"
+    assert pro.limits.context_tokens == 1000000
+    assert pro.input_modalities == ["text"]
     assert pro.prices.input is not None
     assert pro.prices.input.price == Decimal("9.0")
     assert pro.prices.cache_read is not None
@@ -184,10 +253,13 @@ def test_anthropic_fixture_parse(tmp_path: Path) -> None:
     assert model.prices.cache_write_long is not None
     assert model.prices.cache_write_long.price == 6
 
-    opus41 = next(model for model in provider.models if model.id == "claude-opus-4-1-retired-except-on-claude-models-on-google-cloud-google-managed-and-bedrock")
-    assert opus41.name == "Claude Opus 4.1 (retired, except on Claude Models on Google Cloud (Google managed) and Bedrock)"
-    assert "markdown" not in opus41.name.lower()
+    opus41 = next(model for model in provider.models if model.id == "claude-opus-4-1")
+    assert opus41.name == "Claude Opus 4.1"
     assert opus41.metadata["deprecated"] is True
+
+    model_ids = {model.id for model in provider.models}
+    assert {"claude-mythos-5", "claude-mythos-5-1", "claude-mythos-5-2", "claude-opus-4", "claude-sonnet-4"} <= model_ids
+    assert not any("retired" in model_id or "limited-availability" in model_id for model_id in model_ids)
 
     opus5 = next(model for model in provider.models if model.id == "claude-opus-5")
     assert opus5.prices.input is not None
@@ -294,6 +366,37 @@ def test_anthropic_fetch_pair_keeps_cache_pricing(tmp_path: Path) -> None:
     assert model.prices.input.source_url.startswith("https://platform.claude.com")
 
 
+def test_anthropic_models_overview_sets_limits(tmp_path: Path) -> None:
+    retrieved_at = datetime.now(UTC)
+    documents = [
+        RawDocument(
+            url="https://platform.claude.com/docs/en/about-claude/pricing.md",
+            content=Path("tests/fixtures/anthropic/pricing.html").read_text(encoding="utf-8"),
+            retrieved_at=retrieved_at,
+        ),
+        RawDocument(
+            url="https://platform.claude.com/docs/en/about-claude/models/overview.md",
+            content=Path("tests/fixtures/anthropic/models-overview.md").read_text(encoding="utf-8"),
+            retrieved_at=retrieved_at,
+        ),
+    ]
+
+    provider = AnthropicPlugin().parse(documents, _context(tmp_path))
+    models = {model.id: model for model in provider.models}
+
+    # Latest models appear in the feature comparison table.
+    sonnet55 = models["claude-sonnet-5-5"]
+    assert sonnet55.limits.context_tokens == 1000000
+    assert sonnet55.limits.max_output_tokens == 128000
+    assert sonnet55.limits.max_input_tokens is None
+    assert sonnet55.input_modalities is None
+
+    # Retired models only appear in the all-models table, with linked status notes.
+    opus41 = models["claude-opus-4-1"]
+    assert opus41.limits.context_tokens == 200000
+    assert opus41.limits.max_output_tokens == 32000
+
+
 def test_zhipu_fixture_parse(tmp_path: Path) -> None:
     content = Path("tests/fixtures/zhipu/pricing.md").read_text(encoding="utf-8")
     document = RawDocument(
@@ -372,6 +475,50 @@ def test_zhipu_fixture_parse(tmp_path: Path) -> None:
     assert flash.prices.cache_read.price == Decimal("0.23")
 
 
+def test_zhipu_model_pages_capabilities(tmp_path: Path) -> None:
+    retrieved_at = datetime.now(UTC)
+    documents = [
+        RawDocument(url=url, content=Path(path).read_text(encoding="utf-8"), retrieved_at=retrieved_at)
+        for url, path in (
+            ("https://docs.bigmodel.cn/cn/guide/start/pricing.md", "tests/fixtures/zhipu/pricing.md"),
+            ("https://docs.bigmodel.cn/cn/guide/start/model-overview.md", "tests/fixtures/zhipu/model-overview.md"),
+            (
+                "https://docs.bigmodel.cn/cn/guide/models/text/glm-4.md",
+                "tests/fixtures/zhipu/model-text-glm-4.md",
+            ),
+            (
+                "https://docs.bigmodel.cn/cn/guide/models/vlm/glm-5v-turbo.md",
+                "tests/fixtures/zhipu/model-vlm-glm-5v-turbo.md",
+            ),
+        )
+    ]
+
+    provider = ZhipuPlugin().parse(documents, _context(tmp_path))
+    models = {model.id: model for model in provider.models}
+
+    # Limits come from the overview row; "文件" input maps to the PDF modality.
+    turbo = models["glm-5v-turbo"]
+    assert turbo.limits.context_tokens == 200000
+    assert turbo.limits.max_output_tokens == 128000
+    assert turbo.limits.max_input_tokens is None
+    assert turbo.input_modalities == ["text", "image", "video", "pdf"]
+
+    # GLM-4-Plus has no overview row; its own tab on the GLM-4 page supplies the cards.
+    plus = models["glm-4-plus"]
+    assert plus.limits.context_tokens == 128000
+    assert plus.limits.max_output_tokens == 4000
+    assert plus.input_modalities == ["text"]
+
+    # The overview row beats the series page for a model it lists.
+    flashx = models["glm-4-flashx-250414"]
+    assert flashx.limits.max_output_tokens == 16000
+
+    # Overview rows linking to a page that was not fetched keep limits only.
+    glm51 = models["glm-5-1"]
+    assert glm51.limits.context_tokens == 200000
+    assert glm51.input_modalities is None
+
+
 def test_kimi_fixture_parse(tmp_path: Path) -> None:
     document = RawDocument(
         url="https://platform.kimi.com/docs/pricing/chat",
@@ -396,7 +543,7 @@ def test_kimi_fixture_parse(tmp_path: Path) -> None:
     assert k3.prices.cache_write_long.price == Decimal("40.00")
     assert k3.prices.output is not None
     assert k3.prices.output.price == 100
-    assert k3.metadata["context_window_tokens"] == 1048576
+    assert k3.limits.context_tokens == 1048576
 
     k31_pro = next(model for model in provider.models if model.id == "kimi-k3-1-pro")
     assert k31_pro.name == "kimi-k3.1-pro"
@@ -406,7 +553,7 @@ def test_kimi_fixture_parse(tmp_path: Path) -> None:
     assert k31_pro.prices.cache_read.price == Decimal("1.30")
     assert k31_pro.prices.output is not None
     assert k31_pro.prices.output.price == Decimal("68.00")
-    assert k31_pro.metadata["context_window_tokens"] == 1048576
+    assert k31_pro.limits.context_tokens == 1048576
 
     k26 = next(model for model in provider.models if model.id == "kimi-k2-6")
     assert k26.name == "kimi-k2.6"
@@ -419,7 +566,7 @@ def test_kimi_fixture_parse(tmp_path: Path) -> None:
     assert k26.prices.output.price == 27
     assert k26.prices.cache_write is None
     assert k26.prices.cache_write_long is None
-    assert k26.metadata["context_window_tokens"] == 262144
+    assert k26.limits.context_tokens == 262144
 
     k27_highspeed = next(model for model in provider.models if model.id == "kimi-k2-7-code-highspeed")
     assert k27_highspeed.prices.input is not None
@@ -517,6 +664,34 @@ def test_xiaomi_current_fixture_parse(tmp_path: Path) -> None:
     }
 
 
+def test_xiaomi_model_list_limits(tmp_path: Path) -> None:
+    retrieved_at = datetime.now(UTC)
+    documents = [
+        RawDocument(
+            url="https://platform.xiaomimimo.com/docs/en-US/price/pay-as-you-go",
+            content=Path("tests/fixtures/xiaomi/pricing-current.html").read_text(encoding="utf-8"),
+            retrieved_at=retrieved_at,
+        ),
+        RawDocument(
+            url="https://platform.xiaomimimo.com/api/v1/models",
+            content=Path("tests/fixtures/xiaomi/models.json").read_text(encoding="utf-8"),
+            retrieved_at=retrieved_at,
+            content_type="application/json",
+        ),
+    ]
+
+    provider = XiaomiPlugin().parse(documents, _context(tmp_path))
+
+    pro = next(model for model in provider.models if model.id == "mimo-v2-6-pro")
+    assert pro.limits.context_tokens == 1048576
+    assert pro.limits.max_output_tokens == 131072
+    assert pro.limits.max_input_tokens is None
+    # architecture.modality reads "any->text"; input_modalities is the source.
+    assert pro.input_modalities == ["text", "image", "video", "audio"]
+    assert pro.prices.input is not None
+    assert pro.prices.input.price == 3
+
+
 def test_vercel_fixture_parse(tmp_path: Path) -> None:
     content = Path("tests/fixtures/vercel/models.json").read_text(encoding="utf-8")
     document = RawDocument(
@@ -544,6 +719,10 @@ def test_vercel_fixture_parse(tmp_path: Path) -> None:
     assert [tier.price for tier in claude.prices.output.tiers] == [Decimal("15"), Decimal("22.5")]
     assert claude.prices.cache_read is not None
     assert claude.prices.cache_write is not None
+    assert claude.limits.context_tokens == 1000000
+    assert claude.limits.max_output_tokens == 64000
+    assert claude.limits.max_input_tokens is None
+    assert claude.input_modalities == ["text", "image", "pdf"]
 
     flat = next(model for model in provider.models if model.id == "alibaba/qwen-3-14b")
     assert flat.prices.input is not None
@@ -632,38 +811,48 @@ def test_siliconflow_fixture_parse(tmp_path: Path) -> None:
 
     provider = SiliconFlowPlugin().parse([document], _context(tmp_path))
 
-    # Flat model with free cache.
+    # Flat model.
     glm52 = next(model for model in provider.models if model.name == "zai-org/GLM-5.2")
     assert glm52.id == "zai-org-glm-5-2"
     assert glm52.currency == "CNY"
     assert glm52.prices.input is not None
     assert glm52.prices.input.type == "flat"
-    assert glm52.prices.input.price == Decimal("4")
+    assert glm52.prices.input.price == Decimal("8")
     assert glm52.prices.output is not None
-    assert glm52.prices.output.price == Decimal("14")
+    assert glm52.prices.output.price == Decimal("28")
     assert glm52.prices.cache_read is not None
-    assert glm52.prices.cache_read.price == 0
+    assert glm52.prices.cache_read.price == Decimal("2")
+
+    # Free model ("免费") prices every kind at 0.
+    xing41 = next(model for model in provider.models if model.name == "XingChenAGI/Xing4.1-Preview")
+    assert xing41.prices.cache_read is not None
+    assert xing41.prices.cache_read.price == 0
 
     # Token-range tiered model.
-    glm51 = next(model for model in provider.models if model.name == "Pro/zai-org/GLM-5.1")
-    assert glm51.prices.input is not None
-    assert glm51.prices.input.type == "tiered"
-    assert [tier.min_input_tokens for tier in glm51.prices.input.tiers] == [0, 32000]
-    assert [tier.price for tier in glm51.prices.input.tiers] == [Decimal("6"), Decimal("8")]
-    assert [tier.price for tier in glm51.prices.cache_read.tiers] == [
-        Decimal("1.30"),
-        Decimal("2"),
-    ]
+    qwen35 = next(model for model in provider.models if model.name == "Qwen/Qwen3.5-9B")
+    assert qwen35.prices.input is not None
+    assert qwen35.prices.input.type == "tiered"
+    assert [tier.min_input_tokens for tier in qwen35.prices.input.tiers] == [0, 128000]
+    assert [tier.price for tier in qwen35.prices.input.tiers] == [Decimal("0.50"), Decimal("1.50")]
+    assert [tier.price for tier in qwen35.prices.output.tiers] == [Decimal("4.00"), Decimal("12.00")]
 
     # Model with no cache price (dash) leaves cache_read unset.
-    glm45v = next(model for model in provider.models if model.name == "zai-org/GLM-4.5V")
-    assert glm45v.prices.cache_read is None
+    qwen38 = next(model for model in provider.models if model.name == "Qwen/Qwen3.8-27B")
+    assert qwen38.prices.cache_read is None
 
     # Time-of-day (peak/off-peak) priced models cannot be token-tiered and are skipped.
     model_names = {model.name for model in provider.models}
-    assert "tencent/Hunyuan-A13B-Instruct" not in model_names
+    assert "deepseek-ai/DeepSeek-V4.1-Flash" not in model_names
+    assert "deepseek-ai/DeepSeek-V4-Flash" not in model_names
     assert "tencent/Hunyuan-MT-7B" in model_names
 
+    # Context windows come from the model catalog embedded in the page payload.
+    assert glm52.limits.context_tokens == 1048576
+    assert qwen35.limits.context_tokens == 262144
+    assert glm52.input_modalities is None
+    # The catalog reports contextLen 0 for models without a published window.
+    ocr = next(model for model in provider.models if model.name == "PaddlePaddle/PaddleOCR-VL-1.5")
+    assert ocr.limits.context_tokens is None
 
 def test_minimax_fixture_parse_text_models_only(tmp_path: Path) -> None:
     content = Path("tests/fixtures/minimax/pricing-overview.md").read_text(encoding="utf-8")
@@ -711,6 +900,31 @@ def test_minimax_fixture_parse_text_models_only(tmp_path: Path) -> None:
     assert "music-2-6" not in model_ids
 
 
+def test_minimax_text_generation_context_windows(tmp_path: Path) -> None:
+    retrieved_at = datetime.now(UTC)
+    documents = [
+        RawDocument(
+            url="https://platform.minimaxi.com/docs/pricing/overview.md",
+            content=Path("tests/fixtures/minimax/pricing-overview.md").read_text(encoding="utf-8"),
+            retrieved_at=retrieved_at,
+        ),
+        RawDocument(
+            url="https://platform.minimaxi.com/docs/guides/text-generation.md",
+            content=Path("tests/fixtures/minimax/text-generation.md").read_text(encoding="utf-8"),
+            retrieved_at=retrieved_at,
+        ),
+    ]
+
+    provider = MinimaxPlugin().parse(documents, _context(tmp_path))
+
+    m3 = next(model for model in provider.models if model.id == "minimax-m3")
+    assert m3.limits.context_tokens == 1000000
+    assert m3.limits.max_output_tokens is None
+    assert m3.input_modalities is None
+    flash = next(model for model in provider.models if model.id == "minimax-m3-1-flash")
+    assert flash.limits.context_tokens == 1000000
+
+
 def test_zenmux_fixture_parse_prefixes_and_tiers(tmp_path: Path) -> None:
     content = Path("tests/fixtures/zenmux/listByFilter.json").read_text(encoding="utf-8")
     document = RawDocument(
@@ -733,6 +947,10 @@ def test_zenmux_fixture_parse_prefixes_and_tiers(tmp_path: Path) -> None:
     assert gpt51.prices.output.price == 10
     assert gpt51.prices.cache_read is not None
     assert gpt51.prices.cache_read.price == Decimal("0.125")
+    assert gpt51.limits.context_tokens == 400000
+    assert gpt51.limits.max_output_tokens == 128000
+    # ZenMux lists document input as "file", exported as the PDF modality.
+    assert gpt51.input_modalities == ["text", "image", "pdf"]
 
     glm45 = next(model for model in provider.models if model.id == "glm-4-5")
     assert glm45.name == "glm-4.5"
@@ -848,7 +1066,7 @@ def test_cursor_fixture_parse(tmp_path: Path) -> None:
     assert composer.currency == "USD"
     assert composer.metadata["source_provider"] == "Cursor"
     assert composer.metadata["hidden"] is False
-    assert composer.metadata["context_window_tokens"] == 200000
+    assert composer.limits.context_tokens == 200000
     assert composer.prices.input is not None
     assert composer.prices.input.price == Decimal("0.5")
     assert composer.prices.output is not None
@@ -890,6 +1108,13 @@ def test_cursor_fixture_parse(tmp_path: Path) -> None:
     # Sub-rows without token pricing (e.g. Thinking variants) are not exported.
     assert "claude-opus-4-8-thinking" not in {model.id for model in provider.models}
 
+    glm53 = next(model for model in provider.models if model.id == "glm-5-3")
+    assert glm53.input_modalities == ["text"]
+    assert composer.input_modalities == ["text", "image"]
+
+    sonnet_1m = next(model for model in provider.models if model.id == "claude-4-sonnet-1m")
+    assert sonnet_1m.limits.context_tokens is None
+
 
 def test_xai_fixture_parse(tmp_path: Path) -> None:
     document = RawDocument(
@@ -915,7 +1140,6 @@ def test_xai_fixture_parse(tmp_path: Path) -> None:
     grok45 = next(model for model in provider.models if model.id == "grok-4-5")
     assert grok45.name == "grok-4.5"
     assert grok45.currency == "USD"
-    assert grok45.metadata["context_window_tokens"] == 500000
     assert grok45.prices.input is not None
     assert grok45.prices.input.type == "tiered"
     assert [tier.price for tier in grok45.prices.input.tiers] == [Decimal("2.00"), Decimal("4.00")]
@@ -929,9 +1153,38 @@ def test_xai_fixture_parse(tmp_path: Path) -> None:
     assert [tier.price for tier in grok45.prices.output.tiers] == [Decimal("6.00"), Decimal("12.00")]
 
     grok_build = next(model for model in provider.models if model.id == "grok-build-0-1")
-    assert grok_build.metadata["context_window_tokens"] == 256000
     assert [tier.price for tier in grok_build.prices.input.tiers] == [Decimal("1.00"), Decimal("2.00")]
 
+
+
+def test_xai_model_pages_set_limits(tmp_path: Path) -> None:
+    retrieved_at = datetime.now(UTC)
+    documents = [
+        RawDocument(
+            url="https://docs.x.ai/developers/models.md",
+            content=Path("tests/fixtures/xai/models.md").read_text(encoding="utf-8"),
+            retrieved_at=retrieved_at,
+        ),
+        *(
+            RawDocument(
+                url=f"https://docs.x.ai/developers/models/{name}.md",
+                content=Path(f"tests/fixtures/xai/models/{name}.md").read_text(encoding="utf-8"),
+                retrieved_at=retrieved_at,
+            )
+            for name in ("grok-4.5", "grok-4.20-0309-reasoning")
+        ),
+    ]
+
+    provider = XAIPlugin().parse(documents, _context(tmp_path))
+    models = {model.id: model for model in provider.models}
+
+    assert models["grok-4-5"].limits.context_tokens == 500000
+    # "text, image → text": only the left side of the arrow is input.
+    assert models["grok-4-5"].input_modalities == ["text", "image"]
+    assert models["grok-4-20-0309-reasoning"].limits.context_tokens == 1000000
+    # grok-build-0.1 has no model page, so it keeps no official limits.
+    assert models["grok-build-0-1"].limits.context_tokens is None
+    assert models["grok-build-0-1"].input_modalities is None
 
 def test_google_fixture_parse(tmp_path: Path) -> None:
     document = RawDocument(
@@ -994,6 +1247,66 @@ def test_google_fixture_parse(tmp_path: Path) -> None:
     assert image.prices.output is None
 
 
+def test_google_model_pages_set_limits(tmp_path: Path) -> None:
+    retrieved_at = datetime.now(UTC)
+    documents = [
+        RawDocument(
+            url="https://ai.google.dev/gemini-api/docs/pricing.md.txt",
+            content=Path("tests/fixtures/google/pricing.md").read_text(encoding="utf-8"),
+            retrieved_at=retrieved_at,
+        ),
+        RawDocument(
+            url="https://ai.google.dev/gemini-api/docs/models.md.txt",
+            content=Path("tests/fixtures/google/models.md").read_text(encoding="utf-8"),
+            retrieved_at=retrieved_at,
+        ),
+        *(
+            RawDocument(
+                url=f"https://ai.google.dev/gemini-api/docs/models/{slug}.md.txt",
+                content=Path(f"tests/fixtures/google/model-{slug}.md").read_text(encoding="utf-8"),
+                retrieved_at=retrieved_at,
+            )
+            for slug in ("gemini-4-carbon", "gemini-2.5-flash")
+        ),
+    ]
+
+    provider = GooglePlugin().parse(documents, _context(tmp_path))
+    models = {model.id: model for model in provider.models}
+
+    # Newer pages state a unified context window and a "Max output" whose first
+    # figure is the default synchronous limit, not the long-decode one.
+    carbon = models["gemini-4-carbon"]
+    assert carbon.limits.context_tokens == 1048576
+    assert carbon.limits.max_input_tokens is None
+    assert carbon.limits.max_output_tokens == 65536
+    assert carbon.input_modalities == ["text", "image", "video", "audio", "pdf"]
+
+    # Older pages state separate input and output token limits.
+    flash = models["gemini-2.5-flash"]
+    assert flash.limits.context_tokens is None
+    assert flash.limits.max_input_tokens == 1048576
+    assert flash.limits.max_output_tokens == 65536
+    assert flash.input_modalities == ["text", "image", "video", "audio"]
+
+    # Models without a fetched page keep empty capability data.
+    assert models["gemini-4-argon"].limits.context_tokens is None
+    assert models["gemini-4-argon"].input_modalities is None
+
+
+def test_google_genie_inputs_drop_user_controls() -> None:
+    flat = (
+        "**Inputs** Text (`world_setup` and mid-session `input` steering), 16:9 Reference Image (`world_setup`), "
+        "Keyboard and camera controls (`user_action`) **Output** Streaming Video"
+    )
+
+    assert google_input_modalities(flat) == ["text", "image"]
+
+
+def test_google_unknown_input_word_fails() -> None:
+    with pytest.raises(ValueError):
+        google_input_modalities("**Inputs** Text, Hologram **Output** Text")
+
+
 def test_orcarouter_fixture_parse(tmp_path: Path) -> None:
     content = Path("tests/fixtures/orcarouter/pricing.json").read_text(encoding="utf-8")
     document = RawDocument(
@@ -1013,7 +1326,9 @@ def test_orcarouter_fixture_parse(tmp_path: Path) -> None:
     assert gpt.prices.output.price == Decimal("1.6")
     assert gpt.prices.cache_read is not None
     assert gpt.prices.cache_read.price == Decimal("0.02")
-    assert gpt.metadata["context_length"] == 400000
+    assert gpt.limits.context_tokens == 400000
+    assert gpt.limits.max_output_tokens == 128000
+    assert gpt.input_modalities == ["text", "image"]
 
     haiku = next(model for model in provider.models if model.id == "anthropic-claude-haiku-4-5")
     assert haiku.prices.input.price == Decimal("0.8")
@@ -1062,6 +1377,10 @@ def test_orcarouter_detail_document_follows_requested_url(tmp_path: Path) -> Non
     model = next(model for model in provider.models if model.id == "gpt-5-6-luna")
     assert model.prices.input.type == "tiered"
     assert [tier.price for tier in model.prices.input.tiers] == [Decimal("0.2"), Decimal("0.4")]
+    # The detail payload's limits replace the list row's 400K / 128K values.
+    assert model.limits.context_tokens == 1050000
+    assert model.limits.max_output_tokens == 128000
+    assert model.input_modalities == ["text", "image"]
 
 
 def test_orcarouter_tiered_detail_parse(tmp_path: Path) -> None:

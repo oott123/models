@@ -7,9 +7,25 @@ curl -L --fail --compressed \
   -o "$ROOT_DIR/tests/fixtures/openai/pricing.html" \
   "https://developers.openai.com/api/docs/pricing.md"
 
+# OpenAI publishes one Markdown page per model; the index links all of them.
+# Only the pages the tests read are kept as fixtures.
+curl -L --fail --compressed \
+  -o "$ROOT_DIR/tests/fixtures/openai/models-all.md" \
+  "https://developers.openai.com/api/docs/models/all.md"
+mkdir -p "$ROOT_DIR/tests/fixtures/openai/models"
+for model in gpt-5 gpt-realtime-2.1 gpt-image-2; do
+  curl -L --fail --compressed \
+    -o "$ROOT_DIR/tests/fixtures/openai/models/$model.md" \
+    "https://developers.openai.com/api/docs/models/$model.md"
+done
+
 curl -L --fail --compressed \
   -o "$ROOT_DIR/tests/fixtures/anthropic/pricing.html" \
   "https://platform.claude.com/docs/en/about-claude/pricing.md"
+
+curl -L --fail --compressed \
+  -o "$ROOT_DIR/tests/fixtures/anthropic/models-overview.md" \
+  "https://platform.claude.com/docs/en/about-claude/models/overview.md"
 
 mkdir -p "$ROOT_DIR/tests/fixtures/deepseek"
 curl -L --fail --compressed \
@@ -25,6 +41,12 @@ mkdir -p "$ROOT_DIR/tests/fixtures/xai"
 curl -L --fail --compressed \
   -o "$ROOT_DIR/tests/fixtures/xai/models.md" \
   "https://docs.x.ai/developers/models.md"
+mkdir -p "$ROOT_DIR/tests/fixtures/xai/models"
+for model in grok-4.5 grok-4.20-0309-reasoning; do
+  curl -L --fail --compressed \
+    -o "$ROOT_DIR/tests/fixtures/xai/models/$model.md" \
+    "https://docs.x.ai/developers/models/$model.md"
+done
 
 # The Gemini pricing page is served by Google AI Studio, which publishes the
 # page content as a Markdown export; the `.md.txt` suffix returns that Markdown
@@ -34,6 +56,16 @@ mkdir -p "$ROOT_DIR/tests/fixtures/google"
 curl -L --fail --compressed \
   -o "$ROOT_DIR/tests/fixtures/google/pricing.md" \
   "https://ai.google.dev/gemini-api/docs/pricing.md.txt"
+curl -L --fail --compressed \
+  -o "$ROOT_DIR/tests/fixtures/google/models.md" \
+  "https://ai.google.dev/gemini-api/docs/models.md.txt"
+# Model pages carry the limits and input modalities; one page per label format
+# (unified context window vs separate input/output token limits) is enough.
+for slug in gemini-4-carbon gemini-2.5-flash; do
+  curl -L --fail --compressed \
+    -o "$ROOT_DIR/tests/fixtures/google/model-${slug}.md" \
+    "https://ai.google.dev/gemini-api/docs/models/${slug}.md.txt"
+done
 
 # The Cursor pricing table is rendered from a model array embedded in one of
 # the site's JavaScript chunks; the chunk filename is hashed per deploy, so
@@ -76,6 +108,9 @@ mkdir -p "$ROOT_DIR/tests/fixtures/minimax"
 curl -L --fail --compressed \
   -o "$ROOT_DIR/tests/fixtures/minimax/pricing-overview.md" \
   "https://platform.minimaxi.com/docs/pricing/overview.md"
+curl -L --fail --compressed \
+  -o "$ROOT_DIR/tests/fixtures/minimax/text-generation.md" \
+  "https://platform.minimaxi.com/docs/guides/text-generation.md"
 
 # Xiaomi's docs server content-negotiates on the CLI fetch headers; plain
 # curl gets an SPA shell without pricing tables. pricing.md is a frozen
@@ -86,6 +121,19 @@ curl -L --fail --compressed \
   -H "Accept: text/html,application/json,text/plain;q=0.9,*/*;q=0.8" \
   -o "$ROOT_DIR/tests/fixtures/xiaomi/pricing-current.html" \
   "https://platform.xiaomimimo.com/docs/en-US/price/pay-as-you-go"
+curl -L --fail --compressed \
+  -o "$ROOT_DIR/tests/fixtures/xiaomi/models.json" \
+  "https://platform.xiaomimimo.com/api/v1/models"
+
+# The pricing table is server-rendered, but the context windows only live in
+# the model catalog streamed through the page's inline scripts, so the full
+# page is kept.
+mkdir -p "$ROOT_DIR/tests/fixtures/siliconflow"
+curl -L --fail --compressed \
+  -H "User-Agent: models-pricing/0.1 (+https://github.com/)" \
+  -H "Accept: text/html,application/json,text/plain;q=0.9,*/*;q=0.8" \
+  -o "$ROOT_DIR/tests/fixtures/siliconflow/pricing.html" \
+  "https://siliconflow.cn/pricing"
 
 mkdir -p "$ROOT_DIR/tests/fixtures/zenmux"
 curl -L --fail --compressed \
@@ -100,3 +148,42 @@ curl -L --fail --compressed \
   -H "User-Agent: models-pricing/0.1 (+https://github.com/)" \
   -o "$ROOT_DIR/tests/fixtures/zhipu/pricing.md" \
   "https://docs.bigmodel.cn/cn/guide/start/pricing.md"
+# Context windows and output limits come from the model overview table; input
+# modalities come from the linked per-model pages. The tests use one text page
+# with per-model tabs and one vision page.
+curl -L --fail --compressed \
+  -H "User-Agent: models-pricing/0.1 (+https://github.com/)" \
+  -o "$ROOT_DIR/tests/fixtures/zhipu/model-overview.md" \
+  "https://docs.bigmodel.cn/cn/guide/start/model-overview.md"
+curl -L --fail --compressed \
+  -H "User-Agent: models-pricing/0.1 (+https://github.com/)" \
+  -o "$ROOT_DIR/tests/fixtures/zhipu/model-text-glm-4.md" \
+  "https://docs.bigmodel.cn/cn/guide/models/text/glm-4.md"
+curl -L --fail --compressed \
+  -H "User-Agent: models-pricing/0.1 (+https://github.com/)" \
+  -o "$ROOT_DIR/tests/fixtures/zhipu/model-vlm-glm-5v-turbo.md" \
+  "https://docs.bigmodel.cn/cn/guide/models/vlm/glm-5v-turbo.md"
+
+# models.dev publishes its whole catalog as one JSON file; the fixture keeps
+# only the providers the plugins and the vendor fallback look up.
+mkdir -p "$ROOT_DIR/tests/fixtures/models_dev"
+MODELS_DEV_JSON="$(mktemp)"
+trap 'rm -f "$MODELS_DEV_JSON"' EXIT
+curl -L --fail --compressed -o "$MODELS_DEV_JSON" "https://models.dev/api.json"
+uv run --project "$ROOT_DIR" python - "$MODELS_DEV_JSON" "$ROOT_DIR/tests/fixtures/models_dev/api.json" <<'PY'
+import json
+import sys
+
+from models_pricing.core.models_dev import ORIGIN_PROVIDERS
+from models_pricing.core.plugin import builtin_plugins
+
+source, target = sys.argv[1:]
+keep = set(ORIGIN_PROVIDERS) | {
+    provider_id for plugin in builtin_plugins() for provider_id in plugin.models_dev_providers
+}
+with open(source, encoding="utf-8") as file:
+    catalog = json.load(file)
+with open(target, "w", encoding="utf-8") as file:
+    json.dump({key: value for key, value in catalog.items() if key in keep}, file, ensure_ascii=False, indent=1)
+    file.write("\n")
+PY
