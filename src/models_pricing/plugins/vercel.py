@@ -4,7 +4,7 @@ from decimal import Decimal
 from typing import Any
 
 from models_pricing.core.fetch import RawDocument
-from models_pricing.core.normalize import map_modalities, optional_token_count
+from models_pricing.core.normalize import map_modalities, optional_token_count, parse_reasoning_efforts
 from models_pricing.core.plugin import PluginContext
 from models_pricing.core.schema import (
     FlatPrice,
@@ -14,6 +14,7 @@ from models_pricing.core.schema import (
     PriceTier,
     PricingSource,
     ProviderPricing,
+    ReasoningEffort,
     TieredPrice,
 )
 
@@ -26,6 +27,7 @@ _TOKEN_PRICE_KEYS = {
     "input_cache_write": "cache_write",
 }
 _MODALITIES = {"text": "text", "image": "image", "video": "video", "audio": "audio", "pdf": "pdf"}
+_REASONING_OPTION_TYPES = {"effort", "toggle", "budget_tokens"}
 
 
 class Plugin:
@@ -125,8 +127,26 @@ def _model_from_row(row: dict[str, Any], document: RawDocument) -> ModelPricing 
             max_output_tokens=optional_token_count(row.get("max_tokens")),
         ),
         input_modalities=map_modalities(input_modalities, _MODALITIES) if input_modalities else None,
+        reasoning_efforts=_reasoning_efforts(row.get("reasoning_options")),
         metadata=metadata,
     )
+
+
+def _reasoning_efforts(options: object) -> list[ReasoningEffort] | None:
+    if options is None:
+        return None
+    if not isinstance(options, list) or not all(isinstance(option, dict) for option in options):
+        raise ValueError(f"unexpected reasoning_options {options!r}")
+    unknown = {option.get("type") for option in options} - _REASONING_OPTION_TYPES
+    if unknown:
+        raise ValueError(f"unknown reasoning option types {sorted(map(str, unknown))}")
+    # Toggle and budget-only models think, but have no effort levels to pick.
+    efforts = [option.get("values") for option in options if option["type"] == "effort"]
+    if not efforts:
+        return []
+    if len(efforts) > 1 or not isinstance(efforts[0], list):
+        raise ValueError(f"unexpected effort options {options!r}")
+    return parse_reasoning_efforts(efforts[0])
 
 
 def _token_price(

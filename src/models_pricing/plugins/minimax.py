@@ -4,7 +4,12 @@ import re
 from decimal import Decimal
 
 from models_pricing.core.fetch import RawDocument
-from models_pricing.core.normalize import normalize_model_id, parse_amount, parse_token_count
+from models_pricing.core.normalize import (
+    normalize_model_id,
+    parse_amount,
+    parse_reasoning_efforts,
+    parse_token_count,
+)
 from models_pricing.core.plugin import PluginContext
 from models_pricing.core.schema import (
     FlatPrice,
@@ -14,6 +19,7 @@ from models_pricing.core.schema import (
     PriceTier,
     PricingSource,
     ProviderPricing,
+    ReasoningEffort,
     TieredPrice,
 )
 from models_pricing.plugins._table import extract_html_or_markdown_tables
@@ -40,6 +46,13 @@ _REQUIRED_COLUMNS = ("输入价格", "输出价格")
 # model, so only the standard tier is published. The service headings appear as
 # tab markers ("[tab] 标准" / "[tab] 优先") and may be blockquoted.
 _PRIORITY_MARKER = re.compile(r"^\s*(?:>\s?)*\[tab\]\s*优先", re.M)
+
+# The text generation guide documents effort levels in one section; the
+# levels sentence is shared and each model that accepts them is named in its
+# own default sentence ("`MiniMax-M3.1-Flash` 省略 `effort` 时默认为 `max`").
+_EFFORT_SECTION = re.compile(r"^### 思考深度档位（effort）\n(?P<body>.*?)(?=^#{1,3} |\Z)", re.M | re.S)
+_EFFORT_LEVELS_SENTENCE = re.compile(r"`effort` 可取 (?P<list>`[a-z]+`(?:、`[a-z]+`)*)")
+_EFFORT_DEFAULT_SENTENCE = re.compile(r"`(?P<model>[^`]+)` 省略 `effort` 时默认为 `(?P<value>[a-z]+)`")
 
 
 class Plugin:
@@ -77,6 +90,11 @@ class Plugin:
                     models[model_id] = models[model_id].model_copy(
                         update={"limits": ModelLimits(context_tokens=context_tokens)}
                     )
+            for model_id, (efforts, default) in _reasoning_efforts(text_generation).items():
+                if model_id in models:
+                    models[model_id] = models[model_id].model_copy(
+                        update={"reasoning_efforts": efforts, "default_reasoning_effort": default}
+                    )
 
         return ProviderPricing(
             id=self.provider_id,
@@ -106,6 +124,21 @@ def _context_windows(document: RawDocument) -> dict[str, int]:
     if not windows:
         raise ValueError("expected MiniMax model table with a 上下文窗口 column")
     return windows
+
+
+def _reasoning_efforts(document: RawDocument) -> dict[str, tuple[list[ReasoningEffort], ReasoningEffort]]:
+    section = _EFFORT_SECTION.search(document.content)
+    if section is None:
+        return {}
+    levels = _EFFORT_LEVELS_SENTENCE.search(section.group("body"))
+    defaults = list(_EFFORT_DEFAULT_SENTENCE.finditer(section.group("body")))
+    if levels is None or not defaults:
+        raise ValueError("MiniMax effort section lacks the levels or default sentence")
+    efforts = parse_reasoning_efforts(level.strip("`") for level in levels.group("list").split("、"))
+    return {
+        normalize_model_id(match.group("model")): (efforts, parse_reasoning_efforts([match.group("value")])[0])
+        for match in defaults
+    }
 
 
 def _language_section(content: str) -> str:

@@ -1,15 +1,22 @@
-"""Fill model limits and input modalities from the models.dev catalog."""
+"""Fill model limits, input modalities and effort levels from the models.dev catalog."""
 from __future__ import annotations
 
+from collections.abc import Collection, Iterable
 from dataclasses import dataclass
 from enum import StrEnum
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, TypeAdapter
 
 from models_pricing.core.fetch import FetchError, RawDocument
-from models_pricing.core.normalize import map_modalities, normalize_model_id, optional_token_count
-from models_pricing.core.plugin import PluginContext
-from models_pricing.core.schema import MODALITIES, Modality, ModelPricing, ProviderPricing
+from models_pricing.core.normalize import (
+    map_modalities,
+    normalize_model_id,
+    optional_token_count,
+    parse_reasoning_efforts,
+)
+from models_pricing.core.plugin import PluginContext, PricingPlugin
+from models_pricing.core.schema import MODALITIES, Modality, ModelPricing, ProviderPricing, ReasoningEffort
 
 MODELS_DEV_URL = "https://models.dev/api.json"
 
@@ -57,17 +64,24 @@ class _Modalities(_CatalogModel):
     input: list[str] = []
 
 
+class _ReasoningOption(_CatalogModel):
+    type: Literal["effort", "toggle", "budget_tokens"]
+    values: list[str] | None = None
+
+
 class _Model(_CatalogModel):
     id: str
     limit: _Limit = _Limit()
     modalities: _Modalities = _Modalities()
+    reasoning: bool | None = None
+    reasoning_options: list[_ReasoningOption] | None = None
 
 
 class _Provider(_CatalogModel):
     models: dict[str, _Model]
 
 
-_CATALOG_ADAPTER = TypeAdapter(dict[str, _Provider])
+_CATALOG_ADAPTER = TypeAdapter(dict[str, object])
 
 
 @dataclass(frozen=True)
@@ -76,6 +90,7 @@ class ModelsDevEntry:
     max_input_tokens: int | None
     max_output_tokens: int | None
     input_modalities: list[Modality] | None
+    reasoning_efforts: list[ReasoningEffort] | None
 
 
 class ModelsDevCatalog:
@@ -83,10 +98,15 @@ class ModelsDevCatalog:
         self._providers = providers
 
     @classmethod
-    def from_document(cls, document: RawDocument) -> ModelsDevCatalog:
+    def from_document(cls, document: RawDocument, provider_ids: Collection[str]) -> ModelsDevCatalog:
         catalog = _CATALOG_ADAPTER.validate_json(document.content)
         providers: dict[str, dict[str, ModelsDevEntry]] = {}
-        for provider_id, provider in catalog.items():
+        # Providers outside the lookup set are never consulted, and some of
+        # them use values outside our vocabularies, so they are not parsed.
+        for provider_id in sorted(provider_ids):
+            if provider_id not in catalog:
+                raise ValueError(f"models.dev has no provider {provider_id!r}")
+            provider = _Provider.model_validate(catalog[provider_id])
             index: dict[str, ModelsDevEntry] = {}
             for model in provider.models.values():
                 index.setdefault(normalize_model_id(model.id), _entry(model))
@@ -135,13 +155,17 @@ class ModelsDevLoadResult:
     error: str | None = None
 
 
-def load_models_dev(context: PluginContext) -> ModelsDevLoadResult:
+def catalog_provider_ids(plugins: Iterable[PricingPlugin]) -> frozenset[str]:
+    return frozenset(ORIGIN_PROVIDERS).union(*(plugin.models_dev_providers for plugin in plugins))
+
+
+def load_models_dev(context: PluginContext, provider_ids: Collection[str]) -> ModelsDevLoadResult:
     try:
         document = context.fetch.get_text(MODELS_DEV_URL, cache_key="models-dev-api")
     except FetchError as exc:
         return ModelsDevLoadResult(ModelsDevStatus.FAILED_FETCH, error=str(exc))
     try:
-        catalog = ModelsDevCatalog.from_document(document)
+        catalog = ModelsDevCatalog.from_document(document, provider_ids)
     except ValueError as exc:
         return ModelsDevLoadResult(ModelsDevStatus.FAILED_PARSE, error=str(exc))
     return ModelsDevLoadResult(ModelsDevStatus.SUCCESS, catalog=catalog)
@@ -176,6 +200,10 @@ def _enrich_model(
                 "max_output_tokens": limits.max_output_tokens or entry.max_output_tokens,
             },
             "input_modalities": model.input_modalities or entry.input_modalities,
+            # [] is a published "not adjustable", so only None is filled.
+            "reasoning_efforts": (
+                model.reasoning_efforts if model.reasoning_efforts is not None else entry.reasoning_efforts
+            ),
         }
     )
 
@@ -186,4 +214,18 @@ def _entry(model: _Model) -> ModelsDevEntry:
         max_input_tokens=optional_token_count(model.limit.input),
         max_output_tokens=optional_token_count(model.limit.output),
         input_modalities=map_modalities(model.modalities.input, _MODALITIES) if model.modalities.input else None,
+        reasoning_efforts=_reasoning_efforts(model),
     )
+
+
+def _reasoning_efforts(model: _Model) -> list[ReasoningEffort] | None:
+    if model.reasoning is False:
+        return []
+    if model.reasoning is None or model.reasoning_options is None:
+        return None
+    efforts = [option.values for option in model.reasoning_options if option.type == "effort"]
+    if not efforts:
+        return []
+    if len(efforts) > 1 or efforts[0] is None:
+        raise ValueError(f"models.dev model {model.id!r} has malformed effort options")
+    return parse_reasoning_efforts(efforts[0])

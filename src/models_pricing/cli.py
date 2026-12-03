@@ -11,7 +11,7 @@ import typer
 
 from models_pricing.core.export import build_export, run_plugin, write_export
 from models_pricing.core.fetch import FetchClient
-from models_pricing.core.models_dev import ModelsDevStatus, enrich_provider, load_models_dev
+from models_pricing.core.models_dev import ModelsDevStatus, catalog_provider_ids, enrich_provider, load_models_dev
 from models_pricing.core.plugin import PluginContext, PluginStatus, select_plugins
 
 app = typer.Typer(no_args_is_help=True)
@@ -68,7 +68,7 @@ def export(
         else:
             typer.echo(f"{result.provider_id}: {result.status.value}: {result.error}", err=True)
 
-    models_dev = load_models_dev(context)
+    models_dev = load_models_dev(context, catalog_provider_ids(selected))
     if models_dev.status is ModelsDevStatus.SUCCESS:
         typer.echo("models-dev: success", err=True)
     else:

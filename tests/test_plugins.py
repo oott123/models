@@ -148,7 +148,15 @@ def test_openai_model_pages_set_limits(tmp_path: Path) -> None:
                 content=Path(f"tests/fixtures/openai/models/{name}.md").read_text(encoding="utf-8"),
                 retrieved_at=retrieved_at,
             )
-            for name in ("gpt-5", "gpt-realtime-2.1", "gpt-image-2")
+            for name in (
+                "gpt-5",
+                "gpt-5.5",
+                "gpt-5.2-pro",
+                "gpt-5.3-codex",
+                "gpt-5-pro",
+                "gpt-realtime-2.1",
+                "gpt-image-2",
+            )
         ),
     ]
 
@@ -176,6 +184,24 @@ def test_openai_model_pages_set_limits(tmp_path: Path) -> None:
     snapshot = models["gpt-4-1-2025-04-14"]
     assert snapshot.limits.context_tokens is None
     assert snapshot.input_modalities is None
+    assert snapshot.reasoning_efforts is None
+
+    # "Reasoning.effort supports: minimal, low, medium, and high."
+    assert gpt5.reasoning_efforts == ["minimal", "low", "medium", "high"]
+    assert gpt5.default_reasoning_effort is None
+    # "... supports: none, low, medium (default), high and xhigh."
+    assert models["gpt-5-5"].reasoning_efforts == ["none", "low", "medium", "high", "xhigh"]
+    assert models["gpt-5-5"].default_reasoning_effort == "medium"
+    # "supports reasoning.effort: medium, high, xhigh."
+    assert models["gpt-5-2-pro"].reasoning_efforts == ["medium", "high", "xhigh"]
+    # "supports `low`, `medium`, `high`, and `xhigh` reasoning effort settings"
+    assert models["gpt-5-3-codex"].reasoning_efforts == ["low", "medium", "high", "xhigh"]
+    # "defaults to (and only supports) `reasoning.effort: high`"
+    assert models["gpt-5-pro"].reasoning_efforts == ["high"]
+    assert models["gpt-5-pro"].default_reasoning_effort == "high"
+    # Only "configurable reasoning effort" without levels.
+    assert realtime.reasoning_efforts is None
+    assert image.reasoning_efforts is None
 
 
 def test_openai_index_lists_model_pages() -> None:
@@ -189,6 +215,29 @@ def test_openai_index_lists_model_pages() -> None:
     model_ids = _indexed_model_ids(index)
     assert {"gpt-5", "gpt-realtime-2.1", "gpt-image-2"} <= set(model_ids)
     assert "compare" not in model_ids
+
+def test_deepseek_thinking_guide_sets_efforts_for_every_model(tmp_path: Path) -> None:
+    retrieved_at = datetime.now(UTC)
+    documents = [
+        RawDocument(
+            url="https://api-docs.deepseek.com/zh-cn/quick_start/pricing",
+            content=Path("tests/fixtures/deepseek/pricing.html").read_text(encoding="utf-8"),
+            retrieved_at=retrieved_at,
+        ),
+        RawDocument(
+            url="https://api-docs.deepseek.com/zh-cn/guides/thinking_mode",
+            content=Path("tests/fixtures/deepseek/thinking-mode.html").read_text(encoding="utf-8"),
+            retrieved_at=retrieved_at,
+        ),
+    ]
+
+    provider = DeepSeekPlugin().parse(documents, _context(tmp_path))
+
+    assert {model.id for model in provider.models} == {"deepseek-flash", "deepseek-v4-pro"}
+    for model in provider.models:
+        assert model.reasoning_efforts == ["low", "high", "max"]
+        assert model.default_reasoning_effort == "high"
+
 
 def test_deepseek_fixture_parse(tmp_path: Path) -> None:
     html = Path("tests/fixtures/deepseek/pricing.html").read_text(encoding="utf-8")
@@ -395,6 +444,39 @@ def test_anthropic_models_overview_sets_limits(tmp_path: Path) -> None:
     opus41 = models["claude-opus-4-1"]
     assert opus41.limits.context_tokens == 200000
     assert opus41.limits.max_output_tokens == 32000
+    # Without the effort page, effort levels stay unknown.
+    assert sonnet55.reasoning_efforts is None
+    assert sonnet55.default_reasoning_effort is None
+
+
+def test_anthropic_effort_page_sets_levels(tmp_path: Path) -> None:
+    retrieved_at = datetime.now(UTC)
+    documents = [
+        RawDocument(url=url, content=Path(path).read_text(encoding="utf-8"), retrieved_at=retrieved_at)
+        for url, path in (
+            ("https://platform.claude.com/docs/en/about-claude/pricing.md", "tests/fixtures/anthropic/pricing.html"),
+            (
+                "https://platform.claude.com/docs/en/about-claude/models/overview.md",
+                "tests/fixtures/anthropic/models-overview.md",
+            ),
+            ("https://platform.claude.com/docs/en/build-with-claude/effort.md", "tests/fixtures/anthropic/effort.md"),
+        )
+    ]
+
+    provider = AnthropicPlugin().parse(documents, _context(tmp_path))
+    models = {model.id: model for model in provider.models}
+
+    # The default comes from the overview's "Default effort" row.
+    assert models["claude-opus-5-5"].reasoning_efforts == ["low", "medium", "high", "xhigh", "max"]
+    assert models["claude-opus-5-5"].default_reasoning_effort == "medium"
+    # Opus 4.6 is listed for max but not for xhigh, and has no overview default.
+    assert models["claude-opus-4-6"].reasoning_efforts == ["low", "medium", "high", "max"]
+    assert models["claude-opus-4-6"].default_reasoning_effort is None
+    # supportedModels pins Opus 4.5 as "claude-opus-4-5-20251101".
+    assert models["claude-opus-4-5"].reasoning_efforts == ["low", "medium", "high"]
+    # Models the effort page does not list do not accept effort.
+    assert models["claude-haiku-4-5"].reasoning_efforts == []
+    assert models["claude-haiku-4-5"].default_reasoning_effort is None
 
 
 def test_zhipu_fixture_parse(tmp_path: Path) -> None:
@@ -490,6 +572,10 @@ def test_zhipu_model_pages_capabilities(tmp_path: Path) -> None:
                 "https://docs.bigmodel.cn/cn/guide/models/vlm/glm-5v-turbo.md",
                 "tests/fixtures/zhipu/model-vlm-glm-5v-turbo.md",
             ),
+            (
+                "https://docs.bigmodel.cn/cn/guide/models/text/glm-5.3.md",
+                "tests/fixtures/zhipu/model-text-glm-5.3.md",
+            ),
         )
     ]
 
@@ -517,6 +603,44 @@ def test_zhipu_model_pages_capabilities(tmp_path: Path) -> None:
     glm51 = models["glm-5-1"]
     assert glm51.limits.context_tokens == 200000
     assert glm51.input_modalities is None
+    assert glm51.reasoning_efforts is None
+
+    # The GLM-5.3 page's thinking parameter table gives levels and default.
+    glm53 = models["glm-5-3"]
+    assert glm53.reasoning_efforts == ["low", "high", "max"]
+    assert glm53.default_reasoning_effort == "max"
+    # Pages without that table leave efforts unknown.
+    assert flashx.reasoning_efforts is None
+    assert flashx.default_reasoning_effort is None
+
+
+def test_kimi_parameter_reference_sets_efforts(tmp_path: Path) -> None:
+    retrieved_at = datetime.now(UTC)
+    documents = [
+        RawDocument(
+            url="https://platform.kimi.com/docs/pricing/chat",
+            content=Path("tests/fixtures/kimi/pricing-chat.html").read_text(encoding="utf-8"),
+            retrieved_at=retrieved_at,
+        ),
+        RawDocument(
+            url="https://platform.kimi.com/docs/api/models-overview.md",
+            content=Path("tests/fixtures/kimi/models-overview.md").read_text(encoding="utf-8"),
+            retrieved_at=retrieved_at,
+        ),
+    ]
+
+    provider = KimiPlugin().parse(documents, _context(tmp_path))
+    models = {model.id: model for model in provider.models}
+
+    # The "K3 系列" column covers the models named in the sentence above the table.
+    assert models["kimi-k3-1-pro"].reasoning_efforts == ["low", "high", "max"]
+    assert models["kimi-k3-1-pro"].default_reasoning_effort == "max"
+    assert models["kimi-k3"].reasoning_efforts == ["low", "high", "max"]
+    # "不支持" means effort is not adjustable.
+    assert models["kimi-k2-6"].reasoning_efforts == []
+    assert models["kimi-k2-6"].default_reasoning_effort is None
+    # kimi-k2.7-code-highspeed shares the kimi-k2.7-code column.
+    assert models["kimi-k2-7-code-highspeed"].reasoning_efforts == []
 
 
 def test_kimi_fixture_parse(tmp_path: Path) -> None:
@@ -739,6 +863,54 @@ def test_vercel_fixture_parse(tmp_path: Path) -> None:
 
     assert "bfl/flux-kontext-pro" not in {model.id for model in provider.models}
 
+    models = {model.id: model for model in provider.models}
+    assert models["openai/gpt-5"].reasoning_efforts == ["minimal", "low", "medium", "high"]
+    assert models["openai/gpt-5"].default_reasoning_effort is None
+    # A toggle-only model thinks but has no effort levels.
+    assert models["alibaba/qwen-3-14b"].reasoning_efforts == []
+    assert models["inception/mercury-3"].reasoning_efforts == ["instant", "low", "medium", "high"]
+    assert models["alibaba/qwen3-coder-30b-a3b"].reasoning_efforts is None
+
+
+def test_stepfun_reasoning_guide_sets_efforts(tmp_path: Path) -> None:
+    retrieved_at = datetime.now(UTC)
+    documents = [
+        RawDocument(
+            url="https://platform.stepfun.com/docs/zh/guides/pricing/details.md",
+            content=Path("tests/fixtures/stepfun/details.md").read_text(encoding="utf-8"),
+            retrieved_at=retrieved_at,
+        ),
+        RawDocument(
+            url="https://platform.stepfun.com/docs/zh/guides/developer/reasoning.md",
+            content=Path("tests/fixtures/stepfun/reasoning.md").read_text(encoding="utf-8"),
+            retrieved_at=retrieved_at,
+        ),
+    ]
+
+    provider = StepFunPlugin().parse(documents, _context(tmp_path))
+    models = {model.id: model for model in provider.models}
+
+    # "Step 5 Preview 与 Step 3.7 Flash 支持 ..." names two models in one clause.
+    assert models["step-5-preview"].reasoning_efforts == ["low", "medium", "high"]
+    assert models["step-3-7-flash"].reasoning_efforts == ["low", "medium", "high"]
+    assert models["step-3-5-flash"].reasoning_efforts == ["low", "high"]
+    # The guide names no default level, and the dated snapshot is not named.
+    assert models["step-5-preview"].default_reasoning_effort is None
+    assert models["step-3-5-flash-2603"].reasoning_efforts is None
+
+
+def test_stepfun_reasoning_guide_lists_unpriced_models() -> None:
+    from models_pricing.plugins.stepfun import _reasoning_efforts
+
+    document = RawDocument(
+        url="https://platform.stepfun.com/docs/zh/guides/developer/reasoning.md",
+        content=Path("tests/fixtures/stepfun/reasoning.md").read_text(encoding="utf-8"),
+        retrieved_at=datetime.now(UTC),
+    )
+
+    # Step 5 is not in the pricing fixture yet; the guide still lists it.
+    assert _reasoning_efforts(document)["step-5"] == ["low", "medium", "high", "xhigh", "max"]
+
 
 def test_stepfun_fixture_parse(tmp_path: Path) -> None:
     content = Path("tests/fixtures/stepfun/details.md").read_text(encoding="utf-8")
@@ -923,6 +1095,10 @@ def test_minimax_text_generation_context_windows(tmp_path: Path) -> None:
     assert m3.input_modalities is None
     flash = next(model for model in provider.models if model.id == "minimax-m3-1-flash")
     assert flash.limits.context_tokens == 1000000
+    assert flash.reasoning_efforts == ["low", "medium", "high", "xhigh", "max"]
+    assert flash.default_reasoning_effort == "max"
+    assert m3.reasoning_efforts is None
+    assert m3.default_reasoning_effort is None
 
 
 def test_zenmux_fixture_parse_prefixes_and_tiers(tmp_path: Path) -> None:
@@ -1170,6 +1346,39 @@ def test_xai_model_pages_set_limits(tmp_path: Path) -> None:
     # grok-build-0.1 has no model page, so it keeps no official limits.
     assert models["grok-build-0-1"].limits.context_tokens is None
     assert models["grok-build-0-1"].input_modalities is None
+    assert models["grok-4-5"].reasoning_efforts == ["low", "medium", "high", "xhigh"]
+    assert models["grok-4-5"].default_reasoning_effort == "high"
+    # A reasoning model page without an efforts line leaves efforts unknown.
+    assert models["grok-4-20-0309-reasoning"].reasoning_efforts is None
+    assert models["grok-build-0-1"].reasoning_efforts is None
+
+
+def test_xai_non_reasoning_model_page_has_no_efforts(tmp_path: Path) -> None:
+    retrieved_at = datetime.now(UTC)
+    page = (
+        Path("tests/fixtures/xai/models/grok-4.20-0309-reasoning.md")
+        .read_text(encoding="utf-8")
+        .replace("`grok-4.20-0309-reasoning`", "`grok-4.20-0309-non-reasoning`")
+        .replace("- **Reasoning:** Yes", "- **Reasoning:** No")
+    )
+    documents = [
+        RawDocument(
+            url="https://docs.x.ai/developers/models.md",
+            content=Path("tests/fixtures/xai/models.md").read_text(encoding="utf-8"),
+            retrieved_at=retrieved_at,
+        ),
+        RawDocument(
+            url="https://docs.x.ai/developers/models/grok-4.20-0309-non-reasoning.md",
+            content=page,
+            retrieved_at=retrieved_at,
+        ),
+    ]
+
+    provider = XAIPlugin().parse(documents, _context(tmp_path))
+    model = next(model for model in provider.models if model.id == "grok-4-20-0309-non-reasoning")
+
+    assert model.reasoning_efforts == []
+    assert model.default_reasoning_effort is None
 
 def test_google_fixture_parse(tmp_path: Path) -> None:
     document = RawDocument(
@@ -1276,6 +1485,34 @@ def test_google_model_pages_set_limits(tmp_path: Path) -> None:
     # Models without a fetched page keep empty capability data.
     assert models["gemini-4-argon"].limits.context_tokens is None
     assert models["gemini-4-argon"].input_modalities is None
+
+
+def test_google_thinking_guide_sets_levels(tmp_path: Path) -> None:
+    retrieved_at = datetime.now(UTC)
+    documents = [
+        RawDocument(
+            url="https://ai.google.dev/gemini-api/docs/pricing.md.txt",
+            content=Path("tests/fixtures/google/pricing.md").read_text(encoding="utf-8"),
+            retrieved_at=retrieved_at,
+        ),
+        RawDocument(
+            url="https://ai.google.dev/gemini-api/docs/thinking.md.txt",
+            content=Path("tests/fixtures/google/thinking.md").read_text(encoding="utf-8"),
+            retrieved_at=retrieved_at,
+        ),
+    ]
+
+    provider = GooglePlugin().parse(documents, _context(tmp_path))
+    models = {model.id: model for model in provider.models}
+
+    # "On (high)" names the default level.
+    assert models["gemini-4-hydrogen"].reasoning_efforts == ["low", "medium", "high", "xhigh"]
+    assert models["gemini-4-hydrogen"].default_reasoning_effort == "high"
+    # "Off" means thinking is off by default, so there is no default level.
+    assert models["gemini-2.5-flash-lite"].reasoning_efforts == ["low", "medium", "high"]
+    assert models["gemini-2.5-flash-lite"].default_reasoning_effort is None
+    # Models missing from the table leave efforts unknown.
+    assert models["gemini-2.5-pro"].reasoning_efforts is None
 
 
 def test_google_genie_inputs_drop_user_controls() -> None:

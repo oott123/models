@@ -10,6 +10,7 @@ from models_pricing.core.normalize import (
     normalize_model_id,
     normalize_price_per_1m_tokens,
     parse_amount,
+    parse_reasoning_efforts,
     parse_token_count,
 )
 from models_pricing.core.plugin import PluginContext
@@ -21,6 +22,7 @@ from models_pricing.core.schema import (
     PriceTier,
     PricingSource,
     ProviderPricing,
+    ReasoningEffort,
     TieredPrice,
 )
 from models_pricing.plugins._table import extract_html_or_markdown_tables
@@ -28,6 +30,7 @@ from models_pricing.plugins._table import extract_html_or_markdown_tables
 PRICING_URL = "https://platform.claude.com/docs/en/about-claude/pricing.md"
 OPUS_URL = "https://www.anthropic.com/claude/opus"
 MODELS_URL = "https://platform.claude.com/docs/en/about-claude/models/overview.md"
+EFFORT_URL = "https://platform.claude.com/docs/en/build-with-claude/effort.md"
 
 # The docs list prompt-length-dependent models (Claude Haiku 5.5) as two rows
 # such as "Claude Haiku 5.5 (for prompts up to 100,000 tokens)" and
@@ -41,6 +44,15 @@ _PROMPT_LENGTH_SUFFIX = re.compile(
 
 # Feature rows of the models overview comparison table -> limit field.
 _COMPARISON_ROWS = {"context window": "context_tokens", "max output": "max_output_tokens"}
+_DEFAULT_EFFORT_ROW = "default effort"
+
+# The effort page lists the models that accept effort in its frontmatter;
+# pinned ids carry a date suffix ("claude-opus-4-5-20251101"). Levels that only
+# some of them accept say so in the levels table ("Available on A, B, and C.").
+_SUPPORTED_MODELS_BLOCK = re.compile(r"^  supportedModels:\n(?P<items>(?:    - .+\n)+)", flags=re.M)
+_SNAPSHOT_DATE_SUFFIX = re.compile(r"-\d{8}$")
+_AVAILABLE_ON = re.compile(r"Available on (?P<names>.+?)\.(?:\s|$)")
+_NAME_LIST_SEPARATOR = re.compile(r",\s*(?:and\s+)?|\s+and\s+")
 
 
 class Plugin:
@@ -52,6 +64,7 @@ class Plugin:
         PricingSource(url=PRICING_URL, description="Anthropic Claude pricing documentation"),
         PricingSource(url=OPUS_URL, description="Anthropic Claude Opus model page"),
         PricingSource(url=MODELS_URL, description="Anthropic Claude models overview"),
+        PricingSource(url=EFFORT_URL, description="Anthropic Claude effort documentation"),
     ]
 
     def fetch(self, context: PluginContext) -> list[RawDocument]:
@@ -59,6 +72,7 @@ class Plugin:
             context.fetch.get_text(PRICING_URL, cache_key="anthropic-pricing"),
             context.fetch.get_text(OPUS_URL, cache_key="anthropic-opus"),
             context.fetch.get_text(MODELS_URL, cache_key="anthropic-models-overview"),
+            context.fetch.get_text(EFFORT_URL, cache_key="anthropic-effort"),
         ]
 
     def parse(
@@ -70,7 +84,7 @@ class Plugin:
         tiered_rows: dict[str, list[tuple[tuple[int, int | None], dict[str, str], str]]] = {}
         tiered_documents: dict[str, RawDocument] = {}
         for document in documents:
-            if document.url == MODELS_URL:
+            if document.url in (MODELS_URL, EFFORT_URL):
                 continue
             for table in extract_html_or_markdown_tables(document.content):
                 for row in table:
@@ -124,6 +138,21 @@ class Plugin:
                 for model_id, model in models.items()
             }
 
+        effort = next((document for document in documents if document.url == EFFORT_URL), None)
+        if effort is not None:
+            levels = _effort_levels(effort)
+            defaults = _default_efforts(overview) if overview is not None else {}
+            # Models the effort page does not list do not accept effort.
+            models = {
+                model_id: model.model_copy(
+                    update={
+                        "reasoning_efforts": levels.get(model_id, []),
+                        "default_reasoning_effort": defaults.get(model_id),
+                    }
+                )
+                for model_id, model in models.items()
+            }
+
         document = documents[0]
 
         return ProviderPricing(
@@ -166,6 +195,52 @@ def _model_limits(document: RawDocument) -> dict[str, ModelLimits]:
                 if model_name != label_header:
                     _record_limit(values, model_name, field, value)
     return {model_id: ModelLimits(**fields) for model_id, fields in values.items()}
+
+
+def _default_efforts(document: RawDocument) -> dict[str, ReasoningEffort]:
+    defaults: dict[str, ReasoningEffort] = {}
+    for table in extract_html_or_markdown_tables(document.content):
+        for row in table:
+            label_header, label = next(iter(row.items()))
+            if _normalize_header(_clean_model_name(label)) != _DEFAULT_EFFORT_ROW:
+                continue
+            for model_name, value in row.items():
+                if model_name != label_header:
+                    model_id = normalize_model_id(_clean_model_name(model_name))
+                    defaults[model_id] = parse_reasoning_efforts([value.strip().strip("`")])[0]
+    return defaults
+
+
+def _effort_levels(document: RawDocument) -> dict[str, list[ReasoningEffort]]:
+    block = _SUPPORTED_MODELS_BLOCK.search(document.content)
+    if block is None:
+        raise ValueError("Anthropic effort page has no supportedModels list")
+    supported = [
+        normalize_model_id(_SNAPSHOT_DATE_SUFFIX.sub("", line.strip().removeprefix("- ")))
+        for line in block.group("items").splitlines()
+    ]
+    levels: dict[str, list[str]] = {model_id: [] for model_id in supported}
+    rows = [
+        row
+        for table in extract_html_or_markdown_tables(document.content)
+        for row in table
+        if {"Level", "Description"} <= row.keys()
+    ]
+    if not rows:
+        raise ValueError("Anthropic effort page has no effort levels table")
+    for row in rows:
+        level = row["Level"].strip().strip("`")
+        available = _AVAILABLE_ON.search(row["Description"])
+        model_ids = (
+            [normalize_model_id(name) for name in _NAME_LIST_SEPARATOR.split(available.group("names"))]
+            if available
+            else supported
+        )
+        for model_id in model_ids:
+            if model_id not in levels:
+                raise ValueError(f"Anthropic effort level {level!r} names unsupported model {model_id!r}")
+            levels[model_id].append(level)
+    return {model_id: parse_reasoning_efforts(values) for model_id, values in levels.items()}
 
 
 def _record_limits(values: dict[str, dict[str, int]], model_name: str, context: str, max_output: str | None) -> None:

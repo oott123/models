@@ -4,7 +4,13 @@ import re
 from decimal import Decimal
 
 from models_pricing.core.fetch import RawDocument
-from models_pricing.core.normalize import map_modalities, normalize_model_id, parse_amount, parse_token_count
+from models_pricing.core.normalize import (
+    map_modalities,
+    normalize_model_id,
+    parse_amount,
+    parse_reasoning_efforts,
+    parse_token_count,
+)
 from models_pricing.core.plugin import PluginContext
 from models_pricing.core.schema import (
     FlatPrice,
@@ -15,6 +21,7 @@ from models_pricing.core.schema import (
     PriceTier,
     PricingSource,
     ProviderPricing,
+    ReasoningEffort,
     TieredPrice,
 )
 from models_pricing.plugins._table import extract_html_or_markdown_tables
@@ -61,6 +68,10 @@ _MODALITIES: dict[str, Modality] = {
 # The GLM-OCR card lists inputs as a bullet with file formats in parentheses,
 # e.g. "* PDF、图片（JPG、PNG）".
 _FILE_FORMAT_NOTE = re.compile(r"（[^）]*）")
+# Model pages that document effort levels carry a thinking parameter table
+# ("| Parameter | Values | Default | Description |") with a reasoning_effort row.
+_EFFORT_TABLE_COLUMNS = {"Parameter", "Values", "Default"}
+_EFFORT_PARAMETER = "`reasoning_effort`"
 
 _MODEL_COLUMN = "模型名称"
 
@@ -346,10 +357,14 @@ def _with_capabilities(models: list[ModelPricing], documents: list[RawDocument])
     rows = _overview_rows(overview)
     page_cards: dict[str, dict[str, str]] = {}
     tab_cards: dict[str, dict[str, str]] = {}
+    page_efforts: dict[str, tuple[list[ReasoningEffort], ReasoningEffort]] = {}
     for page in documents:
         if page.url.startswith(MODEL_PAGE_URL_PREFIX):
             page_cards[page.url], tabs = _model_page_cards(page.content)
             tab_cards.update(tabs)
+            efforts = _page_reasoning_efforts(page.content)
+            if efforts is not None:
+                page_efforts[page.url] = efforts
 
     enriched: list[ModelPricing] = []
     for model in models:
@@ -365,15 +380,29 @@ def _with_capabilities(models: list[ModelPricing], documents: list[RawDocument])
         if max_output_tokens is None and "max_output_tokens" in tab:
             max_output_tokens = parse_token_count(tab["max_output_tokens"])
         modalities = tab.get("input_modalities") or page.get("input_modalities")
+        efforts, default_effort = (
+            page_efforts.get(row.page_url, (None, None)) if row is not None and row.page_url else (None, None)
+        )
         enriched.append(
             model.model_copy(
                 update={
                     "limits": ModelLimits(context_tokens=context_tokens, max_output_tokens=max_output_tokens),
                     "input_modalities": _input_modalities(modalities) if modalities else None,
+                    "reasoning_efforts": efforts,
+                    "default_reasoning_effort": default_effort,
                 }
             )
         )
     return enriched
+
+
+def _page_reasoning_efforts(content: str) -> tuple[list[ReasoningEffort], ReasoningEffort] | None:
+    for table in extract_html_or_markdown_tables(content):
+        for row in table:
+            if _EFFORT_TABLE_COLUMNS <= row.keys() and row["Parameter"].strip() == _EFFORT_PARAMETER:
+                efforts = parse_reasoning_efforts(value.strip().strip("`") for value in row["Values"].split(","))
+                return efforts, parse_reasoning_efforts([row["Default"].strip().strip("`")])[0]
+    return None
 
 
 def _input_modalities(value: str) -> list[Modality]:

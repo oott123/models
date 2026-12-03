@@ -5,11 +5,21 @@ import re
 from bs4 import BeautifulSoup
 
 from models_pricing.core.fetch import RawDocument
-from models_pricing.core.normalize import normalize_model_id, parse_amount, parse_token_count
+from models_pricing.core.normalize import normalize_model_id, parse_amount, parse_reasoning_efforts, parse_token_count
 from models_pricing.core.plugin import PluginContext
-from models_pricing.core.schema import FlatPrice, Modality, ModelLimits, ModelPricing, PriceSet, PricingSource, ProviderPricing
+from models_pricing.core.schema import (
+    FlatPrice,
+    Modality,
+    ModelLimits,
+    ModelPricing,
+    PriceSet,
+    PricingSource,
+    ProviderPricing,
+    ReasoningEffort,
+)
 
 PRICING_URL = "https://api-docs.deepseek.com/zh-cn/quick_start/pricing"
+THINKING_URL = "https://api-docs.deepseek.com/zh-cn/guides/thinking_mode"
 
 _PRICE_ROW_LABELS = (
     ("百万tokens输入（缓存命中）", "cache_read", "Cached Input"),
@@ -37,6 +47,14 @@ _IMAGE_SUPPORT: dict[str, list[Modality]] = {"支持": ["text", "image"], "不�
 
 _MODEL_FOOTNOTE_PATTERN = re.compile(r"\s*\(\d+\)\s*$")
 
+# The thinking-mode guide applies to every model. Its control table gives the
+# effort levels in the "思考强度控制" row, OpenAI-format column; accepted
+# aliases (minimal -> low, ...) are listed separately and are not levels.
+_EFFORT_ROW_LABEL = "思考强度控制"
+_OPENAI_FORMAT_COLUMN = "控制参数（OpenAI 格式）"
+_EFFORT_PARAMETER = re.compile(r'\{"reasoning_effort": "(?P<list>[a-z]+(?:/[a-z]+)*)"\}')
+_DEFAULT_EFFORT = re.compile(r"effort 默认为 (?P<level>[a-z]+)")
+
 
 class Plugin:
     provider_id = "deepseek"
@@ -45,18 +63,29 @@ class Plugin:
     models_dev_providers: tuple[str, ...] = ("deepseek",)
     sources = [
         PricingSource(url=PRICING_URL, description="DeepSeek API pricing page（模型 & 价格）"),
+        PricingSource(url=THINKING_URL, description="DeepSeek API thinking mode guide（思考模式）"),
     ]
 
     def fetch(self, context: PluginContext) -> list[RawDocument]:
-        return [context.fetch.get_text(PRICING_URL, cache_key="deepseek-pricing")]
+        return [
+            context.fetch.get_text(PRICING_URL, cache_key="deepseek-pricing"),
+            context.fetch.get_text(THINKING_URL, cache_key="deepseek-thinking-mode"),
+        ]
 
     def parse(
         self,
         documents: list[RawDocument],
         context: PluginContext,
     ) -> ProviderPricing:
-        document = documents[0]
+        document = next(document for document in documents if document.url == PRICING_URL)
         models = _models_from_page(document)
+        thinking = next((document for document in documents if document.url == THINKING_URL), None)
+        if thinking is not None:
+            efforts, default = _reasoning_efforts(thinking)
+            models = [
+                model.model_copy(update={"reasoning_efforts": efforts, "default_reasoning_effort": default})
+                for model in models
+            ]
 
         return ProviderPricing(
             id=self.provider_id,
@@ -72,6 +101,25 @@ class Plugin:
             ],
             models=models,
         )
+
+
+def _reasoning_efforts(document: RawDocument) -> tuple[list[ReasoningEffort], ReasoningEffort]:
+    soup = BeautifulSoup(document.content, "html.parser")
+    for table in soup.find_all("table"):
+        rows = [[cell.get_text(" ", strip=True) for cell in tr.find_all("td")] for tr in table.find_all("tr")]
+        if not rows or _OPENAI_FORMAT_COLUMN not in rows[0]:
+            continue
+        column = rows[0].index(_OPENAI_FORMAT_COLUMN)
+        row = next((row for row in rows if row and row[0].startswith(_EFFORT_ROW_LABEL)), None)
+        if row is None or len(row) <= column:
+            raise ValueError("DeepSeek thinking control table has no 思考强度控制 row")
+        levels = _EFFORT_PARAMETER.fullmatch(row[column])
+        default = _DEFAULT_EFFORT.search(" ".join(soup.get_text(" ").split()))
+        if levels is None or default is None:
+            raise ValueError("DeepSeek thinking guide lacks effort levels or the default effort")
+        efforts = parse_reasoning_efforts(levels.group("list").split("/"))
+        return efforts, parse_reasoning_efforts([default.group("level")])[0]
+    raise ValueError("expected DeepSeek thinking control table")
 
 
 def _models_from_page(document: RawDocument) -> list[ModelPricing]:

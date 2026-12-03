@@ -13,7 +13,7 @@ curl -L --fail --compressed \
   -o "$ROOT_DIR/tests/fixtures/openai/models-all.md" \
   "https://developers.openai.com/api/docs/models/all.md"
 mkdir -p "$ROOT_DIR/tests/fixtures/openai/models"
-for model in gpt-5 gpt-realtime-2.1 gpt-image-2; do
+for model in gpt-5 gpt-5.5 gpt-5.2-pro gpt-5.3-codex gpt-5-pro gpt-realtime-2.1 gpt-image-2; do
   curl -L --fail --compressed \
     -o "$ROOT_DIR/tests/fixtures/openai/models/$model.md" \
     "https://developers.openai.com/api/docs/models/$model.md"
@@ -27,10 +27,17 @@ curl -L --fail --compressed \
   -o "$ROOT_DIR/tests/fixtures/anthropic/models-overview.md" \
   "https://platform.claude.com/docs/en/about-claude/models/overview.md"
 
+curl -L --fail --compressed \
+  -o "$ROOT_DIR/tests/fixtures/anthropic/effort.md" \
+  "https://platform.claude.com/docs/en/build-with-claude/effort.md"
+
 mkdir -p "$ROOT_DIR/tests/fixtures/deepseek"
 curl -L --fail --compressed \
   -o "$ROOT_DIR/tests/fixtures/deepseek/pricing.html" \
   "https://api-docs.deepseek.com/zh-cn/quick_start/pricing"
+curl -L --fail --compressed \
+  -o "$ROOT_DIR/tests/fixtures/deepseek/thinking-mode.html" \
+  "https://api-docs.deepseek.com/zh-cn/guides/thinking_mode"
 
 mkdir -p "$ROOT_DIR/tests/fixtures/vercel"
 curl -L --fail --compressed \
@@ -59,6 +66,9 @@ curl -L --fail --compressed \
 curl -L --fail --compressed \
   -o "$ROOT_DIR/tests/fixtures/google/models.md" \
   "https://ai.google.dev/gemini-api/docs/models.md.txt"
+curl -L --fail --compressed \
+  -o "$ROOT_DIR/tests/fixtures/google/thinking.md" \
+  "https://ai.google.dev/gemini-api/docs/thinking.md.txt"
 # Model pages carry the limits and input modalities; one page per label format
 # (unified context window vs separate input/output token limits) is enough.
 for slug in gemini-4-carbon gemini-2.5-flash; do
@@ -80,6 +90,9 @@ mkdir -p "$ROOT_DIR/tests/fixtures/stepfun"
 curl -L --fail --compressed \
   -o "$ROOT_DIR/tests/fixtures/stepfun/details.md" \
   "https://platform.stepfun.com/docs/zh/guides/pricing/details.md"
+curl -L --fail --compressed \
+  -o "$ROOT_DIR/tests/fixtures/stepfun/reasoning.md" \
+  "https://platform.stepfun.com/docs/zh/guides/developer/reasoning.md"
 
 mkdir -p "$ROOT_DIR/tests/fixtures/kimi"
 # Kimi's Markdown export (`pricing/chat.md`) renders every pricing DocTable as an
@@ -90,6 +103,9 @@ curl -L --fail --compressed \
   -H "Accept: text/html,application/json,text/plain;q=0.9,*/*;q=0.8" \
   -o "$ROOT_DIR/tests/fixtures/kimi/pricing-chat.html" \
   "https://platform.kimi.com/docs/pricing/chat"
+curl -L --fail --compressed \
+  -o "$ROOT_DIR/tests/fixtures/kimi/models-overview.md" \
+  "https://platform.kimi.com/docs/api/models-overview.md"
 
 mkdir -p "$ROOT_DIR/tests/fixtures/minimax"
 # MiniMax merged the former pay-as-you-go page into the pricing overview, and
@@ -148,6 +164,10 @@ curl -L --fail --compressed \
   -H "User-Agent: models-pricing/0.1 (+https://github.com/)" \
   -o "$ROOT_DIR/tests/fixtures/zhipu/model-text-glm-4.md" \
   "https://docs.bigmodel.cn/cn/guide/models/text/glm-4.md"
+curl -L --fail --compressed \
+  -H "User-Agent: models-pricing/0.1 (+https://github.com/)" \
+  -o "$ROOT_DIR/tests/fixtures/zhipu/model-text-glm-5.3.md" \
+  "https://docs.bigmodel.cn/cn/guide/models/text/glm-5.3.md"
 curl -L --fail --compressed \
   -H "User-Agent: models-pricing/0.1 (+https://github.com/)" \
   -o "$ROOT_DIR/tests/fixtures/zhipu/model-vlm-glm-5v-turbo.md" \

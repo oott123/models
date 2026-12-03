@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+from dataclasses import dataclass
 from decimal import Decimal
 
 from models_pricing.core.fetch import RawDocument
@@ -9,6 +10,7 @@ from models_pricing.core.normalize import (
     normalize_model_id,
     normalize_price_per_1m_tokens,
     parse_amount,
+    parse_reasoning_efforts,
     parse_token_count,
 )
 from models_pricing.core.plugin import PluginContext
@@ -21,6 +23,7 @@ from models_pricing.core.schema import (
     PriceTier,
     PricingSource,
     ProviderPricing,
+    ReasoningEffort,
     TieredPrice,
 )
 from models_pricing.plugins._table import extract_html_or_markdown_tables
@@ -41,6 +44,20 @@ _MAX_INPUT_LINE = re.compile(r"^- Maximum input tokens: (?P<value>[\d,]+)$", fla
 _MAX_OUTPUT_LINE = re.compile(r"^- (?P<value>[\d,]+) max output tokens$", flags=re.M)
 _MODALITIES: dict[str, Modality] = {"text": "text", "image": "image", "audio": "audio", "video": "video"}
 
+# Model pages state the accepted reasoning efforts in prose, worded a few
+# different ways; the first matching sentence wins. Pages without one (o3,
+# non-reasoning models) leave efforts to models.dev.
+_EFFORT_SENTENCES = (
+    re.compile(r"reasoning\.effort`? supports:? (?P<list>.+?)\.(?:\s|$)", flags=re.I),
+    re.compile(r"supports reasoning\.effort: (?P<list>.+?)\.(?:\s|$)"),
+    re.compile(r"supports (?P<list>`[a-z]+`(?:,? (?:and )?`[a-z]+`)*) reasoning effort settings"),
+    re.compile(r"reasoning effort \((?P<list>[a-z, ]+)\)"),
+)
+# gpt-5-pro: "defaults to (and only supports) `reasoning.effort: high`".
+_ONLY_EFFORT_SENTENCE = re.compile(r"defaults to \(and only supports\) `reasoning\.effort: (?P<value>[a-z]+)`")
+_EFFORT_LIST_SEPARATOR = re.compile(r",\s*(?:and\s+)?|\s+and\s+")
+_EFFORT_ITEM = re.compile(r"(?P<value>[a-z]+)(?P<default> \(default\))?")
+
 # The pricing page splits flagship rates into short/long context columns but only
 # names the boundary for some models ("(<272K context length)"); the current
 # flagship generation shares the same 272K split.
@@ -56,6 +73,14 @@ _LONG_CONTEXT_CACHE_WRITE_COLUMNS = ("long context 30m write", "long context cac
 _LONG_CONTEXT_CACHE_WRITE_LONG_COLUMNS = ("long context 12h write",)
 
 _MISSING_VALUES = {"", "-", "—", "N/A"}
+
+
+@dataclass(frozen=True)
+class _ModelDetails:
+    limits: ModelLimits
+    input_modalities: list[Modality] | None
+    reasoning_efforts: list[ReasoningEffort] | None
+    default_reasoning_effort: ReasoningEffort | None
 
 
 class Plugin:
@@ -146,8 +171,8 @@ def _indexed_model_ids(index: RawDocument) -> list[str]:
     return sorted(model_ids - _NON_MODEL_PAGES)
 
 
-def _model_details(documents: list[RawDocument]) -> dict[str, tuple[ModelLimits, list[Modality] | None]]:
-    details: dict[str, tuple[ModelLimits, list[Modality] | None]] = {}
+def _model_details(documents: list[RawDocument]) -> dict[str, _ModelDetails]:
+    details: dict[str, _ModelDetails] = {}
     for document in documents:
         if not document.url.startswith(MODEL_PAGE_URL_PREFIX) or document.url == MODELS_INDEX_URL:
             continue
@@ -157,15 +182,42 @@ def _model_details(documents: list[RawDocument]) -> dict[str, tuple[ModelLimits,
             raise ValueError(f"OpenAI model page {document.url} has no model ID or model details")
         body = section.group("body")
         modalities = _INPUT_MODALITIES_LINE.search(body)
-        details[normalize_model_id(model_id.group("id"))] = (
-            ModelLimits(
+        reasoning_efforts, default_reasoning_effort = _reasoning_efforts(document.content)
+        details[normalize_model_id(model_id.group("id"))] = _ModelDetails(
+            limits=ModelLimits(
                 context_tokens=_line_token_count(_CONTEXT_WINDOW_LINE, body),
                 max_input_tokens=_line_token_count(_MAX_INPUT_LINE, body),
                 max_output_tokens=_line_token_count(_MAX_OUTPUT_LINE, body),
             ),
-            map_modalities(modalities.group("value").split(", "), _MODALITIES) if modalities else None,
+            input_modalities=map_modalities(modalities.group("value").split(", "), _MODALITIES) if modalities else None,
+            reasoning_efforts=reasoning_efforts,
+            default_reasoning_effort=default_reasoning_effort,
         )
     return details
+
+
+def _reasoning_efforts(content: str) -> tuple[list[ReasoningEffort] | None, ReasoningEffort | None]:
+    text = re.sub(r"\s+", " ", content)
+    only = _ONLY_EFFORT_SENTENCE.search(text)
+    if only is not None:
+        efforts = parse_reasoning_efforts([only.group("value")])
+        return efforts, efforts[0]
+    for pattern in _EFFORT_SENTENCES:
+        match = pattern.search(text)
+        if match is None:
+            continue
+        values: list[str] = []
+        default: str | None = None
+        for item in _EFFORT_LIST_SEPARATOR.split(match.group("list").replace("`", "")):
+            parsed = _EFFORT_ITEM.fullmatch(item.strip())
+            if parsed is None:
+                raise ValueError(f"unrecognized reasoning effort {item!r} in {match.group(0)!r}")
+            values.append(parsed.group("value"))
+            if parsed.group("default"):
+                default = parsed.group("value")
+        efforts = parse_reasoning_efforts(values)
+        return efforts, parse_reasoning_efforts([default])[0] if default else None
+    return None, None
 
 
 def _line_token_count(pattern: re.Pattern[str], body: str) -> int | None:
@@ -173,16 +225,20 @@ def _line_token_count(pattern: re.Pattern[str], body: str) -> int | None:
     return parse_token_count(match.group("value")) if match else None
 
 
-def _with_details(
-    model: ModelPricing,
-    details: dict[str, tuple[ModelLimits, list[Modality] | None]],
-) -> ModelPricing:
+def _with_details(model: ModelPricing, details: dict[str, _ModelDetails]) -> ModelPricing:
     # Only models with their own page get official limits; dated snapshots on
     # the pricing page have no page of their own.
     for key in (model.id, *(normalize_model_id(alias) for alias in model.aliases)):
         if key in details:
-            limits, input_modalities = details[key]
-            return model.model_copy(update={"limits": limits, "input_modalities": input_modalities})
+            detail = details[key]
+            return model.model_copy(
+                update={
+                    "limits": detail.limits,
+                    "input_modalities": detail.input_modalities,
+                    "reasoning_efforts": detail.reasoning_efforts,
+                    "default_reasoning_effort": detail.default_reasoning_effort,
+                }
+            )
     return model
 
 

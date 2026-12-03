@@ -7,14 +7,17 @@ from pathlib import Path
 import pytest
 
 from models_pricing.core.fetch import RawDocument
-from models_pricing.core.models_dev import ModelsDevCatalog, enrich_provider
+from models_pricing.core.models_dev import ModelsDevCatalog, catalog_provider_ids, enrich_provider
+from models_pricing.core.plugin import builtin_plugins
 from models_pricing.core.schema import ModelLimits, ModelPricing, PriceSet, ProviderPricing
 
 
+def _document(payload: dict[str, object]) -> RawDocument:
+    return RawDocument(url="https://models.dev/api.json", content=json.dumps(payload), retrieved_at=datetime.now(UTC))
+
+
 def _catalog(payload: dict[str, object]) -> ModelsDevCatalog:
-    return ModelsDevCatalog.from_document(
-        RawDocument(url="https://models.dev/api.json", content=json.dumps(payload), retrieved_at=datetime.now(UTC))
-    )
+    return ModelsDevCatalog.from_document(_document(payload), payload.keys())
 
 
 def _model(model_id: str, **fields: object) -> ModelPricing:
@@ -122,7 +125,8 @@ def test_fixture_catalog_parses_and_matches_real_models() -> None:
             url="https://models.dev/api.json",
             content=Path("tests/fixtures/models_dev/api.json").read_text(encoding="utf-8"),
             retrieved_at=datetime.now(UTC),
-        )
+        ),
+        catalog_provider_ids(builtin_plugins()),
     )
 
     opus = catalog.lookup(_model("claude-opus-4-6"), ("anthropic",))
@@ -133,3 +137,117 @@ def test_fixture_catalog_parses_and_matches_real_models() -> None:
 
     routed = catalog.lookup(_model("anthropic-claude-opus-4-6"), ())
     assert routed == opus
+
+    assert opus.reasoning_efforts == ["low", "medium", "high", "max"]
+
+
+def _reasoning_entry(model_id: str, **fields: object) -> dict[str, object]:
+    return {"id": model_id, "limit": {"context": 1000, "output": 100}, **fields}
+
+
+_REASONING_CATALOG = {
+    "openai": {
+        "models": {
+            "plain": _reasoning_entry("plain", reasoning=False),
+            "effort": _reasoning_entry(
+                "effort",
+                reasoning=True,
+                reasoning_options=[{"type": "toggle"}, {"type": "effort", "values": ["high", "none", "low"]}],
+            ),
+            "budget": _reasoning_entry(
+                "budget",
+                reasoning=True,
+                reasoning_options=[{"type": "toggle"}, {"type": "budget_tokens", "min": 1024}],
+            ),
+            "fixed": _reasoning_entry("fixed", reasoning=True, reasoning_options=[]),
+            "unknown": _reasoning_entry("unknown"),
+        }
+    }
+}
+
+
+@pytest.mark.parametrize(
+    ("model_id", "efforts"),
+    [
+        ("plain", []),
+        ("effort", ["none", "low", "high"]),
+        ("budget", []),
+        ("fixed", []),
+        ("unknown", None),
+    ],
+)
+def test_reasoning_efforts_from_reasoning_options(model_id: str, efforts: list[str] | None) -> None:
+    entry = _catalog(_REASONING_CATALOG).lookup(_model(model_id), ("openai",))
+
+    assert entry is not None
+    assert entry.reasoning_efforts == efforts
+
+
+def test_enrich_fills_reasoning_efforts_only_when_unknown() -> None:
+    provider = ProviderPricing(
+        id="openai",
+        name="OpenAI",
+        homepage="https://openai.com",
+        sources=[],
+        models=[
+            _model("effort"),
+            _model("budget", reasoning_efforts=["low", "high"], default_reasoning_effort="high"),
+            _model("plain", reasoning_efforts=[]),
+        ],
+    )
+    catalog = _catalog(
+        {
+            "openai": {
+                "models": {
+                    **_REASONING_CATALOG["openai"]["models"],
+                    "plain": _reasoning_entry(
+                        "plain", reasoning=True, reasoning_options=[{"type": "effort", "values": ["low"]}]
+                    ),
+                }
+            }
+        }
+    )
+
+    effort, budget, plain = enrich_provider(provider, catalog, ("openai",)).models
+
+    assert effort.reasoning_efforts == ["none", "low", "high"]
+    assert effort.default_reasoning_effort is None
+    assert budget.reasoning_efforts == ["low", "high"]
+    assert budget.default_reasoning_effort == "high"
+    assert plain.reasoning_efforts == []
+
+
+@pytest.mark.parametrize(
+    "options",
+    [
+        [{"type": "effort", "values": ["low", "default"]}],
+        [{"type": "effort"}],
+        [{"type": "temperature"}],
+    ],
+)
+def test_invalid_reasoning_options_are_rejected(options: list[dict[str, object]]) -> None:
+    with pytest.raises(ValueError):
+        _catalog({"openai": {"models": {"m": _reasoning_entry("m", reasoning=True, reasoning_options=options)}}})
+
+
+def test_only_requested_providers_are_parsed() -> None:
+    payload = {
+        "openai": {"models": {"m": _reasoning_entry("m", reasoning=True, reasoning_options=[])}},
+        "groq": {
+            "models": {
+                "q": _reasoning_entry(
+                    "q", reasoning=True, reasoning_options=[{"type": "effort", "values": ["none", "default"]}]
+                )
+            }
+        },
+    }
+
+    catalog = ModelsDevCatalog.from_document(_document(payload), {"openai"})
+
+    assert catalog.lookup(_model("m"), ("openai",)) is not None
+    assert catalog.lookup(_model("q"), ("groq",)) is None
+
+
+def test_missing_requested_provider_is_rejected() -> None:
+    with pytest.raises(ValueError):
+        ModelsDevCatalog.from_document(_document({"openai": {"models": {}}}), {"openai", "anthropic"})

@@ -9,6 +9,7 @@ from models_pricing.core.normalize import (
     normalize_model_id,
     normalize_price_per_1m_tokens,
     parse_amount,
+    parse_reasoning_efforts,
     parse_token_count,
 )
 
@@ -46,3 +47,14 @@ def test_parse_token_count_rejects_invalid_text(text: str) -> None:
 
 def test_modality_list_orders_and_deduplicates() -> None:
     assert modality_list(["pdf", "image", "text", "image"]) == ["text", "image", "pdf"]
+
+
+def test_parse_reasoning_efforts_orders_levels() -> None:
+    assert parse_reasoning_efforts(["max", "low", "none", "xhigh"]) == ["none", "low", "xhigh", "max"]
+    assert parse_reasoning_efforts([]) == []
+
+
+@pytest.mark.parametrize("values", [["low", "ultra"], ["Low"], ["low", "low"], ["default"]])
+def test_parse_reasoning_efforts_rejects_invalid_values(values: list[str]) -> None:
+    with pytest.raises(ValueError):
+        parse_reasoning_efforts(values)

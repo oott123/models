@@ -71,14 +71,27 @@ def test_export_decimal_prices_are_json_numbers() -> None:
 
     data = json.loads(export_to_json(payload))
 
-    assert data["schema_version"] == "1.1"
+    assert data["schema_version"] == "1.2"
 
     provider = data["providers"][0]
     assert sorted(provider.keys()) == ["id", "models", "name"]
     model = provider["models"][0]
-    assert sorted(model.keys()) == ["aliases", "currency", "id", "input_modalities", "limits", "name", "prices", "unit"]
+    assert sorted(model.keys()) == [
+        "aliases",
+        "currency",
+        "default_reasoning_effort",
+        "id",
+        "input_modalities",
+        "limits",
+        "name",
+        "prices",
+        "reasoning_efforts",
+        "unit",
+    ]
     assert model["limits"] == {}
     assert model["input_modalities"] is None
+    assert model["reasoning_efforts"] is None
+    assert model["default_reasoning_effort"] is None
     assert sorted(model["prices"].keys()) == ["input"]
     assert sorted(model["prices"]["input"].keys()) == ["price", "type"]
 
@@ -114,12 +127,15 @@ def _models_dev_catalog() -> ModelsDevCatalog:
                     "id": "gpt-x",
                     "limit": {"context": 400000, "output": 128000},
                     "modalities": {"input": ["text", "image"], "output": ["text"]},
+                    "reasoning": True,
+                    "reasoning_options": [{"type": "effort", "values": ["low", "medium", "high"]}],
                 }
             }
         }
     }
     return ModelsDevCatalog.from_document(
-        RawDocument(url="https://models.dev/api.json", content=json.dumps(payload), retrieved_at=datetime.now(UTC))
+        RawDocument(url="https://models.dev/api.json", content=json.dumps(payload), retrieved_at=datetime.now(UTC)),
+        {"openai"},
     )
 
 
@@ -127,7 +143,7 @@ def test_export_fills_limits_from_models_dev(monkeypatch, tmp_path) -> None:
     monkeypatch.setattr("models_pricing.cli.select_plugins", lambda provider_ids: [_FakePlugin()])
     monkeypatch.setattr(
         "models_pricing.cli.load_models_dev",
-        lambda context: ModelsDevLoadResult(ModelsDevStatus.SUCCESS, catalog=_models_dev_catalog()),
+        lambda context, provider_ids: ModelsDevLoadResult(ModelsDevStatus.SUCCESS, catalog=_models_dev_catalog()),
     )
 
     result = CliRunner().invoke(app, ["export", "--cache-dir", str(tmp_path)])
@@ -137,13 +153,15 @@ def test_export_fills_limits_from_models_dev(monkeypatch, tmp_path) -> None:
     model = json.loads(result.stdout)["providers"][0]["models"][0]
     assert model["limits"] == {"context_tokens": 400000, "max_output_tokens": 128000}
     assert model["input_modalities"] == ["text", "image"]
+    assert model["reasoning_efforts"] == ["low", "medium", "high"]
+    assert model["default_reasoning_effort"] is None
 
 
 def test_export_strict_fails_when_models_dev_fails(monkeypatch, tmp_path) -> None:
     monkeypatch.setattr("models_pricing.cli.select_plugins", lambda provider_ids: [_FakePlugin()])
     monkeypatch.setattr(
         "models_pricing.cli.load_models_dev",
-        lambda context: ModelsDevLoadResult(ModelsDevStatus.FAILED_FETCH, error="offline"),
+        lambda context, provider_ids: ModelsDevLoadResult(ModelsDevStatus.FAILED_FETCH, error="offline"),
     )
 
     lenient = CliRunner().invoke(app, ["export", "--cache-dir", str(tmp_path)])

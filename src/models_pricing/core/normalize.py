@@ -5,7 +5,7 @@ from collections.abc import Iterable, Mapping
 from decimal import Decimal, InvalidOperation
 from datetime import UTC, datetime
 
-from models_pricing.core.schema import MODALITIES, Modality
+from models_pricing.core.schema import MODALITIES, REASONING_EFFORTS, Modality, ReasoningEffort
 
 SYMBOL_CURRENCIES = {
     "$": "USD",
@@ -97,6 +97,16 @@ def map_modalities(values: Iterable[str], vocabulary: Mapping[str, Modality]) ->
             raise ValueError(f"unknown input modality {value!r}")
         mapped.append(vocabulary[value])
     return modality_list(mapped)
+
+
+def parse_reasoning_efforts(values: Iterable[str]) -> list[ReasoningEffort]:
+    efforts = list(values)
+    for value in efforts:
+        if value not in REASONING_EFFORTS:
+            raise ValueError(f"unknown reasoning effort {value!r}")
+    if len(set(efforts)) != len(efforts):
+        raise ValueError(f"duplicate reasoning efforts in {efforts!r}")
+    return sorted(efforts, key=REASONING_EFFORTS.index)
 
 
 def decimal_to_json_number(value: object) -> object:

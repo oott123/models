@@ -1,10 +1,17 @@
 from __future__ import annotations
 
 import re
+from dataclasses import dataclass
 from decimal import Decimal
 
 from models_pricing.core.fetch import FetchError, RawDocument
-from models_pricing.core.normalize import map_modalities, normalize_model_id, parse_amount, parse_token_count
+from models_pricing.core.normalize import (
+    map_modalities,
+    normalize_model_id,
+    parse_amount,
+    parse_reasoning_efforts,
+    parse_token_count,
+)
 from models_pricing.core.plugin import PluginContext
 from models_pricing.core.schema import (
     FlatPrice,
@@ -15,6 +22,7 @@ from models_pricing.core.schema import (
     PriceTier,
     PricingSource,
     ProviderPricing,
+    ReasoningEffort,
     TieredPrice,
 )
 from models_pricing.plugins._table import extract_html_or_markdown_tables
@@ -32,12 +40,24 @@ _CONDITION_PATTERN = re.compile(
 _MODEL_NAME_LINE = re.compile(r"^- \*\*Model name:\*\* `(?P<name>[^`]+)`$", flags=re.M)
 _MODALITIES_LINE = re.compile(r"^- \*\*Modalities:\*\* (?P<input>.+?) → .+$", flags=re.M)
 _CONTEXT_WINDOW_LINE = re.compile(r"^- \*\*Context window:\*\* (?P<value>.+)$", flags=re.M)
+_REASONING_LINE = re.compile(r"^- \*\*Reasoning:\*\* (?P<value>Yes|No)$", flags=re.M)
+_SUPPORTED_EFFORTS_LINE = re.compile(r"^- \*\*Reasoning efforts \(supported\):\*\* (?P<values>.+)$", flags=re.M)
+_DEFAULT_EFFORT_LINE = re.compile(r"^- \*\*Reasoning efforts \(default\):\*\* `(?P<value>[^`]+)`$", flags=re.M)
+_BACKTICKED = re.compile(r"`([^`]+)`")
 _MODALITIES: dict[str, Modality] = {"text": "text", "image": "image", "video": "video", "audio": "audio"}
 _PRICE_COLUMNS = {
     "input / 1m tokens": ("input", "Input"),
     "cached input / 1m tokens": ("cache_read", "Cached Input"),
     "output / 1m tokens": ("output", "Output"),
 }
+
+
+@dataclass(frozen=True)
+class _ModelDetails:
+    limits: ModelLimits
+    input_modalities: list[Modality]
+    reasoning_efforts: list[ReasoningEffort] | None
+    default_reasoning_effort: ReasoningEffort | None
 
 
 class Plugin:
@@ -107,19 +127,36 @@ def _text_model_names(document: RawDocument) -> list[str]:
     return [group[0][0] for group in _group_model_rows(_text_pricing_table(document))]
 
 
-def _model_details(documents: list[RawDocument]) -> dict[str, tuple[ModelLimits, list[Modality]]]:
-    details: dict[str, tuple[ModelLimits, list[Modality]]] = {}
+def _model_details(documents: list[RawDocument]) -> dict[str, _ModelDetails]:
+    details: dict[str, _ModelDetails] = {}
     for document in documents:
         name = _MODEL_NAME_LINE.search(document.content)
         modalities = _MODALITIES_LINE.search(document.content)
         context_window = _CONTEXT_WINDOW_LINE.search(document.content)
         if name is None or modalities is None or context_window is None:
             raise ValueError(f"xAI model page {document.url} lacks model name, modalities or context window")
-        details[name.group("name")] = (
-            ModelLimits(context_tokens=parse_token_count(context_window.group("value"))),
-            map_modalities(modalities.group("input").split(", "), _MODALITIES),
+        reasoning_efforts, default_reasoning_effort = _reasoning_efforts(document)
+        details[name.group("name")] = _ModelDetails(
+            limits=ModelLimits(context_tokens=parse_token_count(context_window.group("value"))),
+            input_modalities=map_modalities(modalities.group("input").split(", "), _MODALITIES),
+            reasoning_efforts=reasoning_efforts,
+            default_reasoning_effort=default_reasoning_effort,
         )
     return details
+
+
+def _reasoning_efforts(document: RawDocument) -> tuple[list[ReasoningEffort] | None, ReasoningEffort | None]:
+    supported = _SUPPORTED_EFFORTS_LINE.search(document.content)
+    default = _DEFAULT_EFFORT_LINE.search(document.content)
+    if supported is not None:
+        efforts = parse_reasoning_efforts(_BACKTICKED.findall(supported.group("values")))
+        return efforts, parse_reasoning_efforts([default.group("value")])[0] if default else None
+    reasoning = _REASONING_LINE.search(document.content)
+    # A reasoning model page without an efforts line does not say whether
+    # effort is adjustable (grok-4.20-multi-agent uses it for agent count).
+    if reasoning is not None and reasoning.group("value") == "No":
+        return [], None
+    return None, None
 
 
 def _group_model_rows(table: list[dict[str, str]]) -> list[list[tuple[str, str | None, dict[str, str]]]]:
@@ -139,7 +176,7 @@ def _group_model_rows(table: list[dict[str, str]]) -> list[list[tuple[str, str |
 def _model_from_group(
     rows: list[tuple[str, str | None, dict[str, str]]],
     document: RawDocument,
-    details: dict[str, tuple[ModelLimits, list[Modality]]],
+    details: dict[str, _ModelDetails],
 ) -> ModelPricing | None:
     name = rows[0][0]
     parsed_kinds: dict[str, tuple[str, FlatPrice | TieredPrice | None]] = {}
@@ -149,7 +186,7 @@ def _model_from_group(
         return None
 
     metadata: dict[str, object] = {"source_model_name": name}
-    limits, input_modalities = details.get(name, (ModelLimits(), None))
+    detail = details.get(name)
 
     return ModelPricing(
         id=normalize_model_id(name),
@@ -164,8 +201,10 @@ def _model_from_group(
             cache_write_long=None,
             implicit_cache_read=None,
         ),
-        limits=limits,
-        input_modalities=input_modalities,
+        limits=detail.limits if detail else ModelLimits(),
+        input_modalities=detail.input_modalities if detail else None,
+        reasoning_efforts=detail.reasoning_efforts if detail else None,
+        default_reasoning_effort=detail.default_reasoning_effort if detail else None,
         metadata=metadata,
     )
 

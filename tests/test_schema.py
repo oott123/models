@@ -77,3 +77,41 @@ def test_model_pricing_accepts_ordered_input_modalities() -> None:
 def test_model_pricing_rejects_invalid_input_modalities(value: list[str]) -> None:
     with pytest.raises(ValidationError):
         ModelPricing(id="m", name="M", currency="USD", prices=PriceSet(), input_modalities=value)
+
+
+@pytest.mark.parametrize("value", [[], ["none", "low", "high"], ["instant", "low", "medium", "high"]])
+def test_model_pricing_accepts_ordered_reasoning_efforts(value: list[str]) -> None:
+    model = ModelPricing(id="m", name="M", currency="USD", prices=PriceSet(), reasoning_efforts=value)
+    assert model.reasoning_efforts == value
+    assert model.default_reasoning_effort is None
+
+
+@pytest.mark.parametrize("value", [["low", "low"], ["high", "low"], ["low", "ultra"], ["default"]])
+def test_model_pricing_rejects_invalid_reasoning_efforts(value: list[str]) -> None:
+    with pytest.raises(ValidationError):
+        ModelPricing(id="m", name="M", currency="USD", prices=PriceSet(), reasoning_efforts=value)
+
+
+def test_model_pricing_accepts_default_reasoning_effort_in_list() -> None:
+    model = ModelPricing(
+        id="m",
+        name="M",
+        currency="USD",
+        prices=PriceSet(),
+        reasoning_efforts=["low", "medium", "high"],
+        default_reasoning_effort="medium",
+    )
+    assert model.default_reasoning_effort == "medium"
+
+
+@pytest.mark.parametrize("efforts", [None, [], ["low", "high"]])
+def test_model_pricing_rejects_default_reasoning_effort_outside_list(efforts: list[str] | None) -> None:
+    with pytest.raises(ValidationError):
+        ModelPricing(
+            id="m",
+            name="M",
+            currency="USD",
+            prices=PriceSet(),
+            reasoning_efforts=efforts,
+            default_reasoning_effort="medium",
+        )

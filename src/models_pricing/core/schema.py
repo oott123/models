@@ -6,7 +6,7 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-SCHEMA_VERSION = "1.1"
+SCHEMA_VERSION = "1.2"
 PRICE_KINDS = (
     "input",
     "output",
@@ -19,6 +19,9 @@ PRICE_KINDS = (
 Currency = Annotated[str, Field(min_length=3, max_length=3)]
 MODALITIES = ("text", "image", "video", "audio", "pdf")
 Modality = Literal["text", "image", "video", "audio", "pdf"]
+# Effort levels from shallowest to deepest thinking.
+REASONING_EFFORTS = ("none", "instant", "minimal", "low", "medium", "high", "xhigh", "max")
+ReasoningEffort = Literal["none", "instant", "minimal", "low", "medium", "high", "xhigh", "max"]
 PriceKind = Literal[
     "input",
     "output",
@@ -164,6 +167,9 @@ class ModelPricing(PricingBaseModel):
     prices: PriceSet
     limits: ModelLimits = Field(default_factory=ModelLimits)
     input_modalities: list[Modality] | None = None
+    # None means unknown; [] means the source states effort is not adjustable.
+    reasoning_efforts: list[ReasoningEffort] | None = None
+    default_reasoning_effort: ReasoningEffort | None = None
     metadata: dict[str, object] = Field(default_factory=dict)
 
     @field_validator("currency")
@@ -184,6 +190,27 @@ class ModelPricing(PricingBaseModel):
             raise ValueError(f"input_modalities must follow the order {MODALITIES}")
         return value
 
+    @field_validator("reasoning_efforts")
+    @classmethod
+    def validate_reasoning_efforts(cls, value: list[str] | None) -> list[str] | None:
+        if value is None:
+            return None
+        if len(set(value)) != len(value):
+            raise ValueError("reasoning_efforts must not contain duplicates")
+        if value != sorted(value, key=REASONING_EFFORTS.index):
+            raise ValueError(f"reasoning_efforts must follow the order {REASONING_EFFORTS}")
+        return value
+
+    @model_validator(mode="after")
+    def validate_default_reasoning_effort(self) -> ModelPricing:
+        if self.default_reasoning_effort is None:
+            return self
+        if not self.reasoning_efforts:
+            raise ValueError("default_reasoning_effort requires non-empty reasoning_efforts")
+        if self.default_reasoning_effort not in self.reasoning_efforts:
+            raise ValueError("default_reasoning_effort must be one of reasoning_efforts")
+        return self
+
 
 class ProviderPricing(PricingBaseModel):
     id: str
@@ -194,6 +221,6 @@ class ProviderPricing(PricingBaseModel):
 
 
 class PricingExport(PricingBaseModel):
-    schema_version: Literal["1.1"] = SCHEMA_VERSION
+    schema_version: Literal["1.2"] = SCHEMA_VERSION
     generated_at: datetime
     providers: list[ProviderPricing]

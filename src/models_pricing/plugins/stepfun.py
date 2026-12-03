@@ -4,7 +4,7 @@ import re
 from decimal import Decimal
 
 from models_pricing.core.fetch import RawDocument
-from models_pricing.core.normalize import normalize_model_id, parse_amount
+from models_pricing.core.normalize import normalize_model_id, parse_amount, parse_reasoning_efforts
 from models_pricing.core.plugin import PluginContext
 from models_pricing.core.schema import (
     FlatPrice,
@@ -13,11 +13,19 @@ from models_pricing.core.schema import (
     PriceTier,
     PricingSource,
     ProviderPricing,
+    ReasoningEffort,
     TieredPrice,
 )
 from models_pricing.plugins._table import extract_html_or_markdown_tables
 
 PRICING_URL = "https://platform.stepfun.com/docs/zh/guides/pricing/details.md"
+REASONING_URL = "https://platform.stepfun.com/docs/zh/guides/developer/reasoning.md"
+
+# The reasoning guide states effort levels in one paragraph of clauses such as
+# "Step 5 Preview 与 Step 3.7 Flash 支持 `low`、`medium`、`high`".
+_EFFORT_PARAGRAPH_MARKER = "控制思考深度"
+_CLAUSE_SEPARATOR = re.compile(r"[；。]")
+_EFFORT_CLAUSE = re.compile(r"(?P<names>[A-Za-z0-9. ]+?(?: 与 [A-Za-z0-9. ]+?)*) 支持 (?P<list>`[a-z]+`(?:、`[a-z]+`)*)")
 
 
 class Plugin:
@@ -27,23 +35,35 @@ class Plugin:
     models_dev_providers: tuple[str, ...] = ("stepfun",)
     sources = [
         PricingSource(url=PRICING_URL, description="StepFun pricing and rate limits documentation"),
+        PricingSource(url=REASONING_URL, description="StepFun reasoning model guide"),
     ]
 
     def fetch(self, context: PluginContext) -> list[RawDocument]:
-        return [context.fetch.get_text(PRICING_URL, cache_key="stepfun-pricing-details")]
+        return [
+            context.fetch.get_text(PRICING_URL, cache_key="stepfun-pricing-details"),
+            context.fetch.get_text(REASONING_URL, cache_key="stepfun-reasoning"),
+        ]
 
     def parse(
         self,
         documents: list[RawDocument],
         context: PluginContext,
     ) -> ProviderPricing:
-        document = documents[0]
+        document = next(document for document in documents if document.url == PRICING_URL)
         tables = [_normalize_headers(table) for table in extract_html_or_markdown_tables(document.content)]
         models: list[ModelPricing] = []
         for table in tables:
             if not _is_token_pricing_table(table):
                 continue
             models.extend(_models_from_table(table, document))
+
+        reasoning = next((document for document in documents if document.url == REASONING_URL), None)
+        if reasoning is not None:
+            efforts = _reasoning_efforts(reasoning)
+            models = [
+                model.model_copy(update={"reasoning_efforts": efforts[model.id]}) if model.id in efforts else model
+                for model in models
+            ]
 
         return ProviderPricing(
             id=self.provider_id,
@@ -59,6 +79,23 @@ class Plugin:
             ],
             models=models,
         )
+
+
+def _reasoning_efforts(document: RawDocument) -> dict[str, list[ReasoningEffort]]:
+    paragraph = next((line for line in document.content.splitlines() if _EFFORT_PARAGRAPH_MARKER in line), None)
+    if paragraph is None:
+        raise ValueError("StepFun reasoning guide has no effort paragraph")
+    efforts: dict[str, list[ReasoningEffort]] = {}
+    for clause in _CLAUSE_SEPARATOR.split(paragraph):
+        match = _EFFORT_CLAUSE.fullmatch(clause.strip())
+        if match is None:
+            continue
+        levels = parse_reasoning_efforts(level.strip("`") for level in match.group("list").split("、"))
+        for name in match.group("names").split(" 与 "):
+            efforts[normalize_model_id(name)] = levels
+    if not efforts:
+        raise ValueError("StepFun effort paragraph names no model levels")
+    return efforts
 
 
 class _ParsedRow:

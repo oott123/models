@@ -4,7 +4,7 @@ import re
 from decimal import Decimal
 
 from models_pricing.core.fetch import RawDocument
-from models_pricing.core.normalize import map_modalities, normalize_model_id
+from models_pricing.core.normalize import map_modalities, normalize_model_id, parse_reasoning_efforts
 from models_pricing.core.plugin import PluginContext
 from models_pricing.core.schema import (
     FlatPrice,
@@ -15,8 +15,10 @@ from models_pricing.core.schema import (
     PriceTier,
     PricingSource,
     ProviderPricing,
+    ReasoningEffort,
     TieredPrice,
 )
+from models_pricing.plugins._table import extract_html_or_markdown_tables
 
 # The pricing page is a Google AI Studio docs page that ships its content as a
 # Markdown export; the `.md.txt` suffix returns that Markdown for any Accept
@@ -24,7 +26,13 @@ from models_pricing.core.schema import (
 PRICING_URL = "https://ai.google.dev/gemini-api/docs/pricing.md.txt"
 MODELS_URL = "https://ai.google.dev/gemini-api/docs/models.md.txt"
 MODEL_PAGE_URL_PREFIX = "https://ai.google.dev/gemini-api/docs/models/"
+THINKING_URL = "https://ai.google.dev/gemini-api/docs/thinking.md.txt"
 _MODEL_PAGE_LINK = re.compile(r"\]\(/docs/models/(?P<slug>[\w.-]+)\)")
+
+# The thinking guide tabulates thinking_level per model; "Default Thinking" is
+# "On (<level>)", or "Off" when the model does not think unless asked.
+_THINKING_TABLE_COLUMNS = {"Model", "Default Thinking", "Levels Supported"}
+_DEFAULT_THINKING_ON = re.compile(r"On \((?P<level>[a-z]+)\)")
 
 # Model pages describe each model code in a property table. Older pages state
 # "Input token limit" / "Output token limit"; newer ones state a unified
@@ -118,6 +126,7 @@ class Plugin:
     sources = [
         PricingSource(url=PRICING_URL, description="Gemini Developer API pricing page"),
         PricingSource(url=MODELS_URL, description="Gemini Developer API models overview"),
+        PricingSource(url=THINKING_URL, description="Gemini Developer API thinking guide"),
     ]
 
     def fetch(self, context: PluginContext) -> list[RawDocument]:
@@ -127,7 +136,8 @@ class Plugin:
             context.fetch.get_text(f"{MODEL_PAGE_URL_PREFIX}{slug}.md.txt", cache_key=f"google-model-{slug}")
             for slug in _model_page_slugs(index.content)
         ]
-        return [pricing, index, *pages]
+        thinking = context.fetch.get_text(THINKING_URL, cache_key="google-thinking")
+        return [pricing, index, thinking, *pages]
 
     def parse(
         self,
@@ -157,6 +167,20 @@ class Plugin:
                 )
         if pages:
             models = _with_model_page_details(models, pages)
+        thinking = next((document for document in documents if document.url == THINKING_URL), None)
+        if thinking is not None:
+            levels = _thinking_levels(thinking)
+            models = [
+                model.model_copy(
+                    update={
+                        "reasoning_efforts": levels[model_id][0],
+                        "default_reasoning_effort": levels[model_id][1],
+                    }
+                )
+                if (model_id := normalize_model_id(model.id)) in levels
+                else model
+                for model in models
+            ]
 
         return ProviderPricing(
             id=self.provider_id,
@@ -176,6 +200,24 @@ class Plugin:
 
 def _model_page_slugs(index: str) -> list[str]:
     return list(dict.fromkeys(match.group("slug") for match in _MODEL_PAGE_LINK.finditer(index)))
+
+
+def _thinking_levels(document: RawDocument) -> dict[str, tuple[list[ReasoningEffort], ReasoningEffort | None]]:
+    levels: dict[str, tuple[list[ReasoningEffort], ReasoningEffort | None]] = {}
+    for table in extract_html_or_markdown_tables(document.content):
+        for row in table:
+            if not _THINKING_TABLE_COLUMNS <= row.keys():
+                continue
+            efforts = parse_reasoning_efforts(level.strip() for level in row["Levels Supported"].split(","))
+            default_thinking = row["Default Thinking"].strip()
+            on = _DEFAULT_THINKING_ON.fullmatch(default_thinking)
+            if on is None and default_thinking != "Off":
+                raise ValueError(f"unrecognized Gemini default thinking {default_thinking!r}")
+            default = parse_reasoning_efforts([on.group("level")])[0] if on else None
+            levels[normalize_model_id(row["Model"].strip())] = (efforts, default)
+    if not levels:
+        raise ValueError("expected Gemini thinking table with Model / Default Thinking / Levels Supported columns")
+    return levels
 
 
 def _with_model_page_details(models: list[ModelPricing], pages: list[RawDocument]) -> list[ModelPricing]:

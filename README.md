@@ -51,14 +51,14 @@ The export has a stable top-level shape:
 
 ```json
 {
-  "schema_version": "1.1",
+  "schema_version": "1.2",
   "providers": []
 }
 ```
 
 Each provider contains `id`, `name`, and `models`. Each model contains `id`,
-`name`, `aliases`, `currency`, `unit`, `prices`, `limits`, and
-`input_modalities`. Each price is either a flat
+`name`, `aliases`, `currency`, `unit`, `prices`, `limits`,
+`input_modalities`, `reasoning_efforts`, and `default_reasoning_effort`. Each price is either a flat
 price with `type` and `price`, or a tiered price with `type`, `basis`, and
 `tiers`; each tier keeps `min_input_tokens` and `price`.
 
@@ -81,9 +81,16 @@ when a source states it separately from the context window. `input_modalities`
 lists the accepted inputs in the order `text`, `image`, `video`, `audio`, `pdf`,
 or is `null` when unknown.
 
-Limits and input modalities come from provider pages first. Fields a provider
-does not publish are filled from [models.dev](https://models.dev); the export
-does not mark which source a value came from.
+`reasoning_efforts` lists the accepted thinking effort levels in the order
+`none`, `instant`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`. It is
+`null` when unknown and `[]` when the source states the effort is not
+adjustable. `default_reasoning_effort` is the level used when a request omits
+the effort, or `null` when the provider does not publish it.
+
+Limits, input modalities, and effort levels come from provider pages first.
+Fields a provider does not publish are filled from
+[models.dev](https://models.dev); the export does not mark which source a value
+came from. Default effort levels only come from provider pages.
 
 ## Development
 
