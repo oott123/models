@@ -47,12 +47,15 @@ _REQUIRED_COLUMNS = ("输入价格", "输出价格")
 # tab markers ("[tab] 标准" / "[tab] 优先") and may be blockquoted.
 _PRIORITY_MARKER = re.compile(r"^\s*(?:>\s?)*\[tab\]\s*优先", re.M)
 
-# The text generation guide documents effort levels in one section; the
-# levels sentence is shared and each model that accepts them is named in its
-# own default sentence ("`MiniMax-M3.1-Flash` 省略 `effort` 时默认为 `max`").
+# The text generation guide documents effort levels in one section. A single
+# sentence names the models that accept them, the levels, and the shared
+# default ("`MiniMax-M4` 和 `MiniMax-M3.1-Flash` 的 `effort` 可取 `low`、…，
+# 省略时均默认为 `max`").
 _EFFORT_SECTION = re.compile(r"^### 思考深度档位（effort）\n(?P<body>.*?)(?=^#{1,3} |\Z)", re.M | re.S)
-_EFFORT_LEVELS_SENTENCE = re.compile(r"`effort` 可取 (?P<list>`[a-z]+`(?:、`[a-z]+`)*)")
-_EFFORT_DEFAULT_SENTENCE = re.compile(r"`(?P<model>[^`]+)` 省略 `effort` 时默认为 `(?P<value>[a-z]+)`")
+_EFFORT_SENTENCE = re.compile(
+    r"(?P<models>`[^`]+`(?:\s*[和、]\s*`[^`]+`)*)\s*的\s*`effort` 可取 (?P<list>`[a-z]+`(?:、`[a-z]+`)*)"
+    r"[^。]*?省略时均?默认为 `(?P<value>[a-z]+)`"
+)
 
 
 class Plugin:
@@ -130,14 +133,14 @@ def _reasoning_efforts(document: RawDocument) -> dict[str, tuple[list[ReasoningE
     section = _EFFORT_SECTION.search(document.content)
     if section is None:
         return {}
-    levels = _EFFORT_LEVELS_SENTENCE.search(section.group("body"))
-    defaults = list(_EFFORT_DEFAULT_SENTENCE.finditer(section.group("body")))
-    if levels is None or not defaults:
-        raise ValueError("MiniMax effort section lacks the levels or default sentence")
-    efforts = parse_reasoning_efforts(level.strip("`") for level in levels.group("list").split("、"))
+    sentence = _EFFORT_SENTENCE.search(section.group("body"))
+    if sentence is None:
+        raise ValueError("MiniMax effort section lacks the models, levels, and default sentence")
+    efforts = parse_reasoning_efforts(level.strip("`") for level in sentence.group("list").split("、"))
+    default = parse_reasoning_efforts([sentence.group("value")])[0]
     return {
-        normalize_model_id(match.group("model")): (efforts, parse_reasoning_efforts([match.group("value")])[0])
-        for match in defaults
+        normalize_model_id(model): (efforts, default)
+        for model in re.findall(r"`([^`]+)`", sentence.group("models"))
     }
 
 

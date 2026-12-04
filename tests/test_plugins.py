@@ -1036,6 +1036,16 @@ def test_minimax_fixture_parse_text_models_only(tmp_path: Path) -> None:
 
     provider = MinimaxPlugin().parse([document], _context(tmp_path))
 
+    m4 = next(model for model in provider.models if model.id == "minimax-m4")
+    assert m4.name == "MiniMax-M4"
+    assert m4.prices.input is not None
+    assert m4.prices.input.type == "flat"
+    assert m4.prices.input.price == Decimal("5.00")
+    assert m4.prices.output is not None
+    assert m4.prices.output.price == Decimal("20.00")
+    assert m4.prices.cache_read is not None
+    assert m4.prices.cache_read.price == Decimal("0.30")
+
     flash = next(model for model in provider.models if model.id == "minimax-m3-1-flash")
     assert flash.name == "MiniMax-M3.1-Flash"
     assert flash.currency == "CNY"
@@ -1064,7 +1074,7 @@ def test_minimax_fixture_parse_text_models_only(tmp_path: Path) -> None:
 
     model_ids = {model.id for model in provider.models}
     # Only the standard service tier is exported; the 1.5x priority service is skipped.
-    assert len(provider.models) == 2
+    assert len(provider.models) == 3
     assert "minimax-m2-7" not in model_ids
     assert "m2-her" not in model_ids
     assert "speech-2-8-hd" not in model_ids
@@ -1093,6 +1103,10 @@ def test_minimax_text_generation_context_windows(tmp_path: Path) -> None:
     assert m3.limits.context_tokens == 1000000
     assert m3.limits.max_output_tokens is None
     assert m3.input_modalities is None
+    m4 = next(model for model in provider.models if model.id == "minimax-m4")
+    assert m4.limits.context_tokens == 1000000
+    assert m4.reasoning_efforts == ["low", "medium", "high", "xhigh", "max"]
+    assert m4.default_reasoning_effort == "max"
     flash = next(model for model in provider.models if model.id == "minimax-m3-1-flash")
     assert flash.limits.context_tokens == 1000000
     assert flash.reasoning_efforts == ["low", "medium", "high", "xhigh", "max"]

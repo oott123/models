@@ -4,40 +4,19 @@
 
 # 模型调用
 
-> MiniMax 语言模型，支持多语言编程、Agent 工作流等复杂任务场景。
-
 ## 模型概览
 
-MiniMax 提供多款语言模型，满足不同场景需求。**MiniMax-M3.1-Flash** 是最新 M 系列语言模型，适用于 Agent 推理、工具调用、代码和长上下文任务，并支持通过 `effort` 调节思考深度。**MiniMax-M3** 也正常提供服务。
+**MiniMax M4** 是一款总参数 2.74T、单 Token 激活 66B 参数的原生多模态模型，支持 1M 上下文，也是我们迄今最智能的模型。在我们能观测的大多数任务上，M4 站在了国内与开源模型的智能前沿，涵盖编程、专业知识、RSI、芯片设计、金融与商业、设计（3D 建模、游戏、视频制作）以及 Computer Use。
+
+M4 已在 MiniMax API、M Plan 和 MiniMax Code 上线，模型权重将于稍后开放。API 调用使用模型 ID `MiniMax-M4`，可通过 `effort` 调节思考深度。`MiniMax-M3.1-Flash`、`MiniMax-M3` 也继续提供服务。
 
 ### 支持模型
 
 | 模型名称 | 上下文窗口 | 模型介绍 |
 | :- | :-: | :- |
-| MiniMax-M3.1-Flash | 1,000,000 | **原生多模态、1M 上下文的 Frontier Coding 模型，思考深度可调**。一个面向真实工作的日常高效主力模型。 |
-| MiniMax-M3 | 1,000,000 | **原生多模态、1M 上下文的 Frontier Coding 模型** |
-
-> [!NOTE]
->
-> TPS（Tokens Per Second）的计算方式详见[常见问题 > 接口相关](https://platform.minimaxi.com/docs/faq/about-apis.md#%E9%97%AE%EF%BC%9A%E8%AF%AD%E8%A8%80%E6%A8%A1%E5%9E%8B%E7%9A%84-tps%EF%BC%88tokens-per-second%EF%BC%89%E6%98%AF%E5%A6%82%E4%BD%95%E8%AE%A1%E7%AE%97%E7%9A%84)。
-
-### **MiniMax M3.1-Flash** 核心亮点
-
-> [accordion] 1M 上下文
->
-> MiniMax-M3.1-Flash 支持最高 1,000,000 token 上下文，适用于长文档、代码库和多步骤 Agent 会话。
-
-> [accordion] Agent 与代码场景
->
-> MiniMax-M3.1-Flash 面向 Agent 推理、工具调用、代码和结构化任务执行优化。
-
-> [accordion] 思考深度可调（effort）
->
-> 通过 `effort` 调节思考深度，可取 `low`、`medium`、`high`、`xhigh`、`max`，档位越高思考越充分。省略时默认使用 `max` 档位。详见[深度思考](#深度思考)。
-
-> [accordion] 多模态 Chat 输入
->
-> 支持文本、图片和视频等多模态输入，适用于丰富的内容理解与分析场景。
+| MiniMax-M4 | 1,000,000 | 2.74T 总参数原生多模态开源旗舰模型，支持 1M 上下文，长程编码能力全面进阶 |
+| MiniMax-M3.1-Flash | 1,000,000 | 原生多模态、1M 上下文的 Frontier Coding 模型，思考深度可调 |
+| MiniMax-M3 | 1,000,000 | 原生多模态、1M 上下文的 Frontier Coding 模型 |
 
 ***
 
@@ -67,7 +46,7 @@ curl https://api.minimax.cn/anthropic/v1/messages \
   -H "Authorization: Bearer <MINIMAX_API_KEY>" \
   -H "Content-Type: application/json" \
   -d '{
-    "model": "MiniMax-M3.1-Flash",
+    "model": "MiniMax-M4",
     "output_config": {"effort": "max"},
     "max_tokens": 4096,
     "messages": [
@@ -86,7 +65,7 @@ client = anthropic.Anthropic(
 )
 
 message = client.messages.create(
-    model="MiniMax-M3.1-Flash",
+    model="MiniMax-M4",
     output_config={"effort": "max"},
     max_tokens=4096,
     messages=[
@@ -111,7 +90,7 @@ const client = new Anthropic({
 });
 
 const message = await client.messages.create({
-  model: "MiniMax-M3.1-Flash",
+  model: "MiniMax-M4",
   output_config: { effort: "max" },
   max_tokens: 4096,
   messages: [
@@ -137,7 +116,7 @@ curl https://api.minimax.cn/v1/chat/completions \
   -H "Authorization: Bearer <MINIMAX_API_KEY>" \
   -H "Content-Type: application/json" \
   -d '{
-    "model": "MiniMax-M3.1-Flash",
+    "model": "MiniMax-M4",
     "reasoning_effort": "max",
     "messages": [
       {"role": "user", "content": "Hi, how are you?"}
@@ -155,7 +134,7 @@ client = OpenAI(
 )
 
 response = client.chat.completions.create(
-    model="MiniMax-M3.1-Flash",
+    model="MiniMax-M4",
     reasoning_effort="max",
     messages=[
         {"role": "user", "content": "Hi, how are you?"},
@@ -175,7 +154,7 @@ const client = new OpenAI({
 });
 
 const response = await client.chat.completions.create({
-  model: "MiniMax-M3.1-Flash",
+  model: "MiniMax-M4",
   reasoning_effort: "max",
   messages: [
     { role: "user", content: "Hi, how are you?" },
@@ -189,13 +168,13 @@ console.log(response.choices[0].message.content);
 
 ## 深度思考
 
-MiniMax-M3.1-Flash 在回答前会先进行推理，把复杂问题拆解成多步分析后再作答，在 Agent 推理、工具调用、代码和数学等任务上能明显提升准确性。深度思考**默认开启，无需额外配置**。
+MiniMax-M4 在回答前会先进行推理，把复杂问题拆解成多步分析后再作答，在 Agent 推理、工具调用、代码和数学等任务上能明显提升准确性。深度思考**默认开启，无需额外配置**。
 
 思考内容与最终回答分开返回：在 OpenAI 兼容协议下，思考内容固定通过 `reasoning_content` 字段单独给出，`content` 只含最终回答，可以直接用于展示，不需要从 `<think>` 标签里自行解析。
 
 ### 思考深度档位（effort）
 
-`effort` 可取 `low`、`medium`、`high`、`xhigh`、`max`，档位越高思考越充分、耗时和输出 token 也越多。`MiniMax-M3.1-Flash` 省略 `effort` 时默认为 `max`。不同协议下的字段名不同：
+`MiniMax-M4` 和 `MiniMax-M3.1-Flash` 的 `effort` 可取 `low`、`medium`、`high`、`xhigh`、`max`，省略时均默认为 `max`。档位越高思考越充分、耗时和输出 token 也越多。`MiniMax-M3` 不支持调节思考深度。不同协议下的字段名不同：
 
 | 协议 | 思考深度字段 | 思考内容返回位置 | 输出上限字段 |
 | :- | :- | :- | :- |
@@ -203,11 +182,11 @@ MiniMax-M3.1-Flash 在回答前会先进行推理，把复杂问题拆解成多�
 | OpenAI 兼容 | `reasoning_effort` | `reasoning_content` 字段 | `max_tokens` / `max_completion_tokens` |
 | OpenAI Responses | `reasoning.effort` | `type: "reasoning"` 输出项 | `max_output_tokens` |
 
-Anthropic 兼容接口中，显式设置 `output_config.effort` 为 `max`：
+Anthropic 兼容接口中，显式设置 `output_config.effort` 为默认档位 `max`：
 
 ```json theme={null}
 {
-  "model": "MiniMax-M3.1-Flash",
+  "model": "MiniMax-M4",
   "max_tokens": 4096,
   "output_config": {"effort": "max"},
   "messages": [{"role": "user", "content": "你好"}]
@@ -219,7 +198,7 @@ Anthropic 兼容接口中，显式设置 `output_config.effort` 为 `max`：
 深度思考不支持关闭。传入 `thinking: {"type": "disabled"}` 或 `effort: "none"` 会返回 `400`：
 
 ```text theme={null}
-model "MiniMax-M3.1-Flash" requires adaptive thinking
+model "MiniMax-M4" requires adaptive thinking
 ```
 
 如需减少思考带来的耗时和 token 用量，请调低 `effort` 档位，而不是关闭思考。
@@ -236,9 +215,9 @@ model "MiniMax-M3.1-Flash" requires adaptive thinking
 >
 > 通过 OpenAI SDK 调用 MiniMax 模型
 
-> [card] [在 AI 编程工具里使用 MiniMax M 系列模型](https://platform.minimaxi.com/docs/m-plan/openclaw.md)
+> [card] [在 AI 编程工具里使用 MiniMax M 系列模型](https://platform.minimaxi.com/docs/m-plan/intro.md#支持的产品)
 >
-> 在 Claude Code、Cursor 等工具中使用 MiniMax M 系列模型
+> 在 MiniMax Code、Codex、OpenCode 等工具中使用 MiniMax M 系列模型
 
 ***
 
