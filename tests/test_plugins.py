@@ -26,6 +26,7 @@ from models_pricing.plugins.zenmux import Plugin as ZenMuxPlugin
 from models_pricing.plugins.zhipu import Plugin as ZhipuPlugin
 from models_pricing.plugins.orcarouter import Plugin as OrcaRouterPlugin
 from models_pricing.plugins.qwencloud import Plugin as QwenCloudPlugin
+from models_pricing.plugins.bailian import Plugin as BailianPlugin
 
 
 def _context(tmp_path: Path) -> PluginContext:
@@ -1739,3 +1740,54 @@ def test_qwencloud_rejects_failed_gateway_response(tmp_path: Path) -> None:
 
     with pytest.raises(ValueError, match="page_size exceeded"):
         QwenCloudPlugin().parse([document], _context(tmp_path))
+
+
+def _bailian_documents() -> list[RawDocument]:
+    retrieved_at = datetime.now(UTC)
+    return [
+        RawDocument(
+            url="https://bailian-cs.console.aliyun.com/data/api.json",
+            content=Path(f"tests/fixtures/bailian/models-page-{page}.json").read_text(encoding="utf-8"),
+            retrieved_at=retrieved_at,
+            content_type="application/json",
+        )
+        for page in (1, 2, 3)
+    ]
+
+
+def test_bailian_fixture_parse(tmp_path: Path) -> None:
+    provider = BailianPlugin().parse(_bailian_documents(), _context(tmp_path))
+    models = {model.id: model for model in provider.models}
+
+    # Same gateway as Qwen Cloud, priced in CNY with Chinese price labels.
+    max4 = models["qwen4-max"]
+    assert max4.currency == "CNY"
+    assert max4.prices.input.price == Decimal("10")
+    assert max4.prices.input.source_text == "输入: 10 CNY / 1M tokens"
+    assert max4.prices.output.price == Decimal("30")
+    assert max4.prices.implicit_cache_read.price == Decimal("0.5")
+    assert max4.prices.cache_read.price == Decimal("0.5")
+    assert max4.prices.cache_write.price == Decimal("12.5")
+    assert max4.prices.cache_write_long.price == Decimal("20")
+    assert max4.limits.context_tokens == 1000000
+    assert max4.input_modalities == ["text", "image", "video"]
+
+    # Discounted input-length tiers.
+    plus = models["qwen3-7-plus"]
+    assert [(tier.min_input_tokens, tier.max_input_tokens) for tier in plus.prices.input.tiers] == [
+        (0, 262144),
+        (262145, 1000000),
+    ]
+    assert [tier.price for tier in plus.prices.input.tiers] == [Decimal("1.6"), Decimal("4.8")]
+
+    # Only the peak band of time-of-day pricing is kept.
+    deepseek = models["deepseek-v4-1-flash"]
+    assert deepseek.prices.input.price == Decimal("2")
+    assert deepseek.prices.output.price == Decimal("8")
+
+    omni = models["qwen3-8-omni-flash"]
+    assert omni.prices.input.price == Decimal("0.8")
+    assert omni.input_modalities == ["text", "image", "video", "audio"]
+
+    assert "wan2-7-i2v" not in models
+    assert "text-embedding-v4" not in models

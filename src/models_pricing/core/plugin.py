@@ -62,6 +62,7 @@ class PluginExecutionResult:
 def builtin_plugins() -> list[PricingPlugin]:
     from models_pricing.plugins import (
         AnthropicPlugin,
+        BailianPlugin,
         CursorPlugin,
         DeepSeekPlugin,
         GooglePlugin,
@@ -96,6 +97,7 @@ def builtin_plugins() -> list[PricingPlugin]:
         XAIPlugin(),
         GooglePlugin(),
         QwenCloudPlugin(),
+        BailianPlugin(),
     ]
 
 

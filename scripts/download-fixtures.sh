@@ -187,6 +187,20 @@ for page in 1 2; do
     "https://cn-beijing-cs-data.qwencloud.com/data/api.json?action=IntlBroadScopeAspnGateway&product=sfm_bailian&api=zeldaHttp.dashscopeModel./zelda/api/v1/modelCenter/listFoundationModels"
 done
 
+# Bailian's console marketplace calls the same gateway API as Qwen Cloud
+# through the console data host, without login. The cn-beijing catalog is
+# paged, at most 60 model groups per page.
+mkdir -p "$ROOT_DIR/tests/fixtures/bailian"
+for page in 1 2 3; do
+  curl -L --fail --compressed \
+    -o "$ROOT_DIR/tests/fixtures/bailian/models-page-$page.json" \
+    -d product=sfm_bailian \
+    -d action=BroadScopeAspnGateway \
+    -d region=cn-beijing \
+    --data-urlencode "params={\"Api\":\"zeldaHttp.dashscopeModel./zelda/api/v1/modelCenter/listFoundationModels\",\"Data\":{\"cornerstoneParam\":{\"consoleSite\":\"BAILIAN_ALIYUN\",\"domain\":\"bailian.console.aliyun.com\",\"productCode\":\"p_efm\",\"protocol\":\"V2\",\"xsp_lang\":\"zh-CN\"},\"V\":\"1.0\",\"input\":{\"pageNo\":$page,\"pageSize\":60,\"group\":true,\"queryPrice\":true}}}" \
+    "https://bailian-cs.console.aliyun.com/data/api.json?action=BroadScopeAspnGateway&product=sfm_bailian&api=zeldaHttp.dashscopeModel./zelda/api/v1/modelCenter/listFoundationModels"
+done
+
 # models.dev publishes its whole catalog as one JSON file; the fixture keeps
 # only the providers the plugins and the vendor fallback look up.
 mkdir -p "$ROOT_DIR/tests/fixtures/models_dev"
