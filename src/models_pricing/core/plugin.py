@@ -71,6 +71,7 @@ def builtin_plugins() -> list[PricingPlugin]:
         StepFunPlugin,
         SiliconFlowPlugin,
         OrcaRouterPlugin,
+        QwenCloudPlugin,
         VercelPlugin,
         XAIPlugin,
         XiaomiPlugin,
@@ -94,6 +95,7 @@ def builtin_plugins() -> list[PricingPlugin]:
         CursorPlugin(),
         XAIPlugin(),
         GooglePlugin(),
+        QwenCloudPlugin(),
     ]
 
 

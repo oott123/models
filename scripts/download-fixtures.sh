@@ -173,6 +173,20 @@ curl -L --fail --compressed \
   -o "$ROOT_DIR/tests/fixtures/zhipu/model-vlm-glm-5v-turbo.md" \
   "https://docs.bigmodel.cn/cn/guide/models/vlm/glm-5v-turbo.md"
 
+# Qwen Cloud's model marketplace is rendered in the browser from a public,
+# unauthenticated gateway API. The cn-beijing catalog is paged, at most 60
+# model groups per page.
+mkdir -p "$ROOT_DIR/tests/fixtures/qwencloud"
+for page in 1 2; do
+  curl -L --fail --compressed \
+    -o "$ROOT_DIR/tests/fixtures/qwencloud/models-page-$page.json" \
+    -d product=sfm_bailian \
+    -d action=IntlBroadScopeAspnGateway \
+    -d region=cn-beijing \
+    --data-urlencode "params={\"Api\":\"zeldaHttp.dashscopeModel./zelda/api/v1/modelCenter/listFoundationModels\",\"Data\":{\"cornerstoneParam\":{\"consoleSite\":\"CN_BEIJING_QWENCLOUD\",\"domain\":\"www.qwencloud.com\",\"productCode\":\"p_efm\",\"protocol\":\"V2\",\"xsp_lang\":\"en-US\"},\"V\":\"1.0\",\"input\":{\"pageNo\":$page,\"pageSize\":60,\"group\":true,\"queryPrice\":true}}}" \
+    "https://cn-beijing-cs-data.qwencloud.com/data/api.json?action=IntlBroadScopeAspnGateway&product=sfm_bailian&api=zeldaHttp.dashscopeModel./zelda/api/v1/modelCenter/listFoundationModels"
+done
+
 # models.dev publishes its whole catalog as one JSON file; the fixture keeps
 # only the providers the plugins and the vendor fallback look up.
 mkdir -p "$ROOT_DIR/tests/fixtures/models_dev"

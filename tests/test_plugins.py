@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
@@ -24,6 +25,7 @@ from models_pricing.plugins.xiaomi import Plugin as XiaomiPlugin
 from models_pricing.plugins.zenmux import Plugin as ZenMuxPlugin
 from models_pricing.plugins.zhipu import Plugin as ZhipuPlugin
 from models_pricing.plugins.orcarouter import Plugin as OrcaRouterPlugin
+from models_pricing.plugins.qwencloud import Plugin as QwenCloudPlugin
 
 
 def _context(tmp_path: Path) -> PluginContext:
@@ -1654,3 +1656,86 @@ def test_orcarouter_tiered_detail_parse(tmp_path: Path) -> None:
     assert model.prices.output.type == "tiered"
     assert model.prices.cache_read.type == "tiered"
     assert model.prices.cache_write.type == "tiered"
+
+
+def _qwencloud_documents() -> list[RawDocument]:
+    retrieved_at = datetime.now(UTC)
+    return [
+        RawDocument(
+            url="https://cn-beijing-cs-data.qwencloud.com/data/api.json",
+            content=Path(f"tests/fixtures/qwencloud/models-page-{page}.json").read_text(encoding="utf-8"),
+            retrieved_at=retrieved_at,
+            content_type="application/json",
+        )
+        for page in (1, 2)
+    ]
+
+
+def test_qwencloud_fixture_parse(tmp_path: Path) -> None:
+    provider = QwenCloudPlugin().parse(_qwencloud_documents(), _context(tmp_path))
+    models = {model.id: model for model in provider.models}
+
+    # Flat model with implicit and explicit cache prices.
+    max4 = models["qwen4-max"]
+    assert max4.name == "Qwen4-Max"
+    assert max4.currency == "USD"
+    assert max4.prices.input.type == "flat"
+    assert max4.prices.input.price == Decimal("1.413")
+    assert max4.prices.output.price == Decimal("4.24")
+    assert max4.prices.implicit_cache_read.price == Decimal("0.071")
+    assert max4.prices.cache_read.price == Decimal("0.071")
+    assert max4.prices.cache_write.price == Decimal("1.767")
+    assert max4.prices.cache_write_long.price == Decimal("2.827")
+    assert max4.limits.context_tokens == 1000000
+    assert max4.limits.max_input_tokens == 991808
+    assert max4.limits.max_output_tokens == 131072
+    assert max4.input_modalities == ["text", "image", "video"]
+    assert max4.metadata["source_group"] == "group-qwen4-max"
+
+    # Input-length tiers: the range start is exclusive.
+    flash = models["qwen3-7-flash"]
+    assert flash.prices.input.type == "tiered"
+    assert [(tier.min_input_tokens, tier.max_input_tokens) for tier in flash.prices.input.tiers] == [
+        (0, 32768),
+        (32769, 262144),
+        (262145, 1000000),
+    ]
+
+    # A discounted model is exported at list price times discount.
+    plus = models["qwen3-7-plus"]
+    assert [tier.price for tier in plus.prices.input.tiers] == [Decimal("0.2208"), Decimal("0.6608")]
+
+    # Peak and off-peak bands: only the peak price is kept.
+    deepseek = models["deepseek-v4-1-flash"]
+    assert deepseek.prices.input.price == Decimal("0.283")
+    assert deepseek.prices.output.price == Decimal("1.131")
+
+    # Omni models bill text traffic under their own price types.
+    omni = models["qwen3-8-omni-flash"]
+    assert omni.prices.input.price == Decimal("0.113")
+    assert omni.prices.implicit_cache_read.price == Decimal("0.014")
+    assert omni.input_modalities == ["text", "image", "video", "audio"]
+
+    # Image, video, speech and embedding models have no text-token price.
+    assert "wan2-7-i2v" not in models
+    assert "text-embedding-v4" not in models
+    assert "qwen3-omni-flash" not in models
+
+
+def test_qwencloud_rejects_failed_gateway_response(tmp_path: Path) -> None:
+    document = RawDocument(
+        url="https://cn-beijing-cs-data.qwencloud.com/data/api.json",
+        content=json.dumps(
+            {
+                "code": "200",
+                "data": {
+                    "DataV2": {"data": {"success": False, "message": "page_size exceeded"}},
+                    "success": True,
+                },
+            }
+        ),
+        retrieved_at=datetime.now(UTC),
+    )
+
+    with pytest.raises(ValueError, match="page_size exceeded"):
+        QwenCloudPlugin().parse([document], _context(tmp_path))

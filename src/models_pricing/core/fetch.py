@@ -65,6 +65,31 @@ class FetchClient:
         cache_key: str | None = None,
         timeout: float | None = None,
     ) -> RawDocument:
+        return self._request(url, headers=headers, cache_key=cache_key, timeout=timeout)
+
+    def post_form(
+        self,
+        url: str,
+        data: dict[str, str],
+        *,
+        headers: dict[str, str] | None = None,
+        cache_key: str | None = None,
+        timeout: float | None = None,
+    ) -> RawDocument:
+        # The URL alone does not identify a POST response, so the cache key
+        # also covers the form body.
+        key = cache_key or f"{url}\n{json.dumps(data, sort_keys=True)}"
+        return self._request(url, data=data, headers=headers, cache_key=key, timeout=timeout)
+
+    def _request(
+        self,
+        url: str,
+        *,
+        data: dict[str, str] | None = None,
+        headers: dict[str, str] | None = None,
+        cache_key: str | None = None,
+        timeout: float | None = None,
+    ) -> RawDocument:
         key = cache_key or url
         cached = self._read_cache(url, key)
         if cached is not None:
@@ -75,7 +100,10 @@ class FetchClient:
         for attempt in range(1, _RETRY_ATTEMPTS + 1):
             try:
                 with httpx.Client(timeout=timeout_value, follow_redirects=True) as client:
-                    response = client.get(url, headers=request_headers)
+                    if data is None:
+                        response = client.get(url, headers=request_headers)
+                    else:
+                        response = client.post(url, data=data, headers=request_headers)
                     response.raise_for_status()
                 break
             except httpx.HTTPError as exc:
