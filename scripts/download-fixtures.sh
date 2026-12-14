@@ -117,15 +117,13 @@ curl -L --fail --compressed \
   -o "$ROOT_DIR/tests/fixtures/minimax/text-generation.md" \
   "https://platform.minimaxi.com/docs/guides/text-generation.md"
 
-# Xiaomi's docs server content-negotiates on the CLI fetch headers; plain
-# curl gets an SPA shell without pricing tables. pricing.md is a frozen
+# Xiaomi's docs moved to mimo.mi.com, which server-renders the pricing tables;
+# platform.xiaomimimo.com/docs only serves an SPA shell. pricing.md is a frozen
 # legacy-format fixture whose source no longer exists, so it is not refreshed.
 mkdir -p "$ROOT_DIR/tests/fixtures/xiaomi"
 curl -L --fail --compressed \
-  -H "User-Agent: models-pricing/0.1 (+https://github.com/)" \
-  -H "Accept: text/html,application/json,text/plain;q=0.9,*/*;q=0.8" \
   -o "$ROOT_DIR/tests/fixtures/xiaomi/pricing-current.html" \
-  "https://platform.xiaomimimo.com/docs/en-US/price/pay-as-you-go"
+  "https://mimo.mi.com/docs/en-US/price/pay-as-you-go"
 curl -L --fail --compressed \
   -o "$ROOT_DIR/tests/fixtures/xiaomi/models.json" \
   "https://platform.xiaomimimo.com/api/v1/models"

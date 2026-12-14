@@ -27,6 +27,9 @@ _PRICE_COLUMNS = {
     "Cache write": "cache_write",
 }
 _MISSING_PRICE = "-"
+# Promotional models list "Free" in every price column; the footnote carrying
+# the post-promotion rates is prose, so a free price is left unset.
+_FREE_PRICE = "Free"
 
 
 class Plugin:
@@ -105,7 +108,7 @@ def _model_from_row(row: dict[str, str], section: str, document: RawDocument) ->
 
 
 def _price(value: str, document: RawDocument, label: str) -> FlatPrice | None:
-    if value == _MISSING_PRICE:
+    if value in (_MISSING_PRICE, _FREE_PRICE):
         return None
     return FlatPrice(
         price=parse_amount(value),

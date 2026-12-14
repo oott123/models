@@ -18,7 +18,9 @@ from models_pricing.core.schema import (
 )
 from models_pricing.plugins._table import extract_html_or_markdown_tables
 
-PRICING_URL = "https://platform.xiaomimimo.com/docs/en-US/price/pay-as-you-go"
+# The docs moved to mimo.mi.com; platform.xiaomimimo.com/docs now only serves
+# an SPA shell without the pricing tables.
+PRICING_URL = "https://mimo.mi.com/docs/en-US/price/pay-as-you-go"
 MODELS_URL = "https://platform.xiaomimimo.com/api/v1/models"
 _MODEL_ID_PREFIX = "xiaomi/"
 _MODALITIES: dict[str, Modality] = {"text": "text", "image": "image", "video": "video", "audio": "audio"}

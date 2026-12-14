@@ -9,6 +9,15 @@ Gemini 4 Carbon (`gemini-4-carbon`) is our most capable reasoning model, built f
 
 {% button href="https://aistudio.google.com/prompts/new_chat?model=gemini-4-carbon" variant="ais" %}Try in Google AI Studio{% /button %}
 
+{% callout type="info" %}
+  Use your coding agent to migrate to Gemini 4 Carbon:
+
+  ```prompt
+  Migrate this project to gemini-4-carbon using https://aistudio.google.com/docs/models/gemini-4-carbon.md and https://raw.githubusercontent.com/google-gemini/gemini-skills/main/skills/gemini-api-dev/SKILL.md. Ask me to confirm which files or directories to edit first.
+  ```
+
+{% /callout %}
+
 ## Documentation  {% id="documentation" %}
 
 Visit the [What's new in Gemini 4 Carbon](/docs/whats-new-gemini-4-carbon) page
@@ -36,7 +45,7 @@ for full coverage of features, API changes, and migration guidance, or read [Cho
 
     {% /section %}
 
-  *     **Inputs** Text, Image, Video, Audio, and PDF
+  *     **Inputs** Text, Image, Video, Audio, and [Documents](/docs/document-processing) (PDF, Office, OpenDocument)
 
     **Output** Text
 
@@ -261,22 +270,19 @@ for full coverage of features, API changes, and migration guidance, or read [Cho
 
   * Input price
   * Not available
-  * $2.00 through November 30, 2026.   
-  $4.00 starting December 1, 2026.
+  * $4.00
 
   ---
 
   * Output price (including thinking tokens)
   * Not available
-  * $10.00 through November 30, 2026.   
-  $20.00 starting December 1, 2026.
+  * $20.00
 
   ---
 
   * Context caching price
   * Not available
-  * $0.10 through November 30, 2026.   
-  $0.20 starting December 1, 2026.   
+  * $0.20   
   Implicit caching only (explicit caching is not supported).
 
   ---
@@ -317,22 +323,19 @@ for full coverage of features, API changes, and migration guidance, or read [Cho
 
   * Input price
   * Not available
-  * $1.00 through November 30, 2026.   
-  $2.00 starting December 1, 2026.
+  * $2.00
 
   ---
 
   * Output price (including thinking tokens)
   * Not available
-  * $5.00 through November 30, 2026.   
-  $10.00 starting December 1, 2026.
+  * $10.00
 
   ---
 
   * Context caching price
   * Not available
-  * $0.05 through November 30, 2026.   
-  $0.10 starting December 1, 2026.   
+  * $0.10   
   Implicit caching only (explicit caching is not supported).
 
   ---
@@ -354,22 +357,19 @@ for full coverage of features, API changes, and migration guidance, or read [Cho
 
   * Input price
   * Not available
-  * $1.00 through November 30, 2026.   
-  $2.00 starting December 1, 2026.
+  * $2.00
 
   ---
 
   * Output price (including thinking tokens)
   * Not available
-  * $5.00 through November 30, 2026.   
-  $10.00 starting December 1, 2026.
+  * $10.00
 
   ---
 
   * Context caching price
   * Not available
-  * $0.05 through November 30, 2026.   
-  $0.10 starting December 1, 2026.   
+  * $0.10   
   Implicit caching only (explicit caching is not supported).
 
   ---
@@ -391,22 +391,19 @@ for full coverage of features, API changes, and migration guidance, or read [Cho
 
   * Input price
   * Not available
-  * $3.60 through November 30, 2026.   
-  $7.20 starting December 1, 2026.
+  * $7.20
 
   ---
 
   * Output price (including thinking tokens)
   * Not available
-  * $18.00 through November 30, 2026.   
-  $36.00 starting December 1, 2026.
+  * $36.00
 
   ---
 
   * Context caching price
   * Not available
-  * $0.18 through November 30, 2026.   
-  $0.36 starting December 1, 2026.   
+  * $0.36   
   Implicit caching only (explicit caching is not supported).
 
   ---

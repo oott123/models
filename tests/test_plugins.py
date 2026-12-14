@@ -752,7 +752,7 @@ def test_xiaomi_fixture_parse(tmp_path: Path) -> None:
 def test_xiaomi_current_fixture_parse(tmp_path: Path) -> None:
     content = Path("tests/fixtures/xiaomi/pricing-current.html").read_text(encoding="utf-8")
     document = RawDocument(
-        url="https://platform.xiaomimimo.com/docs/en-US/price/pay-as-you-go",
+        url="https://mimo.mi.com/docs/en-US/price/pay-as-you-go",
         content=content,
         retrieved_at=datetime.now(UTC),
     )
@@ -795,7 +795,7 @@ def test_xiaomi_model_list_limits(tmp_path: Path) -> None:
     retrieved_at = datetime.now(UTC)
     documents = [
         RawDocument(
-            url="https://platform.xiaomimimo.com/docs/en-US/price/pay-as-you-go",
+            url="https://mimo.mi.com/docs/en-US/price/pay-as-you-go",
             content=Path("tests/fixtures/xiaomi/pricing-current.html").read_text(encoding="utf-8"),
             retrieved_at=retrieved_at,
         ),
@@ -1294,6 +1294,29 @@ def test_cursor_fixture_parse(tmp_path: Path) -> None:
     assert opus_fast.prices.output.price == Decimal("150")
 
 
+def test_cursor_free_price_is_unset(tmp_path: Path) -> None:
+    page = RawDocument(
+        url="https://cursor.com/docs/models-and-pricing",
+        content=(
+            "<h2>Model pricing</h2><table>"
+            "<tr><th>Name</th><th>Provider</th><th>Input</th><th>Cache write</th>"
+            "<th>Cache read</th><th>Output</th><th>US data residency</th></tr>"
+            "<tr><td>Muse Ember 1.1</td><td>Meta</td><td>Free</td><td>-</td>"
+            "<td>Free</td><td>Free</td><td>No</td></tr>"
+            "</table>"
+        ),
+        retrieved_at=datetime.now(UTC),
+    )
+
+    provider = CursorPlugin().parse([page], _context(tmp_path))
+
+    ember = provider.models[0]
+    assert ember.id == "muse-ember-1-1"
+    assert ember.prices.input is None
+    assert ember.prices.cache_read is None
+    assert ember.prices.output is None
+
+
 def test_xai_fixture_parse(tmp_path: Path) -> None:
     document = RawDocument(
         url="https://docs.x.ai/developers/models.md",
@@ -1539,6 +1562,15 @@ def test_google_genie_inputs_drop_user_controls() -> None:
     )
 
     assert google_input_modalities(flat) == ["text", "image"]
+
+
+def test_google_streaming_audio_input_is_audio() -> None:
+    flat = (
+        "**Inputs** Streaming audio (raw 16-bit PCM, including 8 kHz and 16 kHz) "
+        "**Output** Streaming text transcripts (interim and finalized)"
+    )
+
+    assert google_input_modalities(flat) == ["audio"]
 
 
 def test_google_unknown_input_word_fails() -> None:

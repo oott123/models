@@ -47,6 +47,7 @@ _LIMIT_LABELS = (
     ("Max output", "max_output_tokens"),
 )
 _PARENTHETICAL = re.compile(r"\s*\([^)]*\)")
+_MARKDOWN_LINK = re.compile(r"\[(?P<text>[^\]]*)\]\([^)]*\)")
 _MODALITY_SEPARATOR = re.compile(r",\s*(?:and\s+)?|\s+and\s+")
 _MODALITIES: dict[str, Modality] = {
     "text": "text",
@@ -55,6 +56,11 @@ _MODALITIES: dict[str, Modality] = {
     "video": "video",
     "audio": "audio",
     "pdf": "pdf",
+    # Gemini 4 pages list "Documents (PDF, Office, OpenDocument)"; PDF is the
+    # only document modality in the schema.
+    "documents": "pdf",
+    # Live API transcription models take "Streaming audio (raw 16-bit PCM)".
+    "streaming audio": "audio",
     # Genie world models take a starting frame described by its aspect ratio.
     "16:9 reference image": "image",
 }
@@ -262,7 +268,7 @@ def _input_modalities(flat: str) -> list[Modality] | None:
     match = _INPUTS.search(flat)
     if match is None:
         return None
-    value = _PARENTHETICAL.sub("", match.group("value"))
+    value = _PARENTHETICAL.sub("", _MARKDOWN_LINK.sub(r"\g<text>", match.group("value")))
     words = (word.strip().lower() for word in _MODALITY_SEPARATOR.split(value))
     return map_modalities((word for word in words if word not in _CONTROL_INPUTS), _MODALITIES)
 
