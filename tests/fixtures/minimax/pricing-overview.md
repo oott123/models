@@ -1,3 +1,11 @@
+---
+agent:
+  instructions: Use this search API to find relevant content across this site with keywords or natural-language queries, instead of crawling individual pages. Results are returned in Markdown.
+  endpoint: https://platform.minimaxi.com/docs/.well-known/search?q={query}
+  method: GET
+  documentation: https://developers.cloudflare.com/ai-search/how-to/search-for-agents/
+---
+
 > ## Documentation Index
 > Fetch the complete documentation index at: https://platform.minimaxi.com/docs/llms.txt
 > Use this file to discover all available pages before exploring further.
@@ -62,17 +70,36 @@
 
 [立即充值](https://platform.minimax.cn/user-center/payment/balance)
 
+### 官方模型
+
 | **模型** | **输入价格**  元/百万 tokens | **输出价格**  元/百万 tokens | **缓存读取**  元/百万 tokens |
 | :- | :-: | :-: | :-: |
 | **MiniMax-M4** | 5.00 | 20.00 | 0.30 |
+| **MiniMax-M4-Highspeed** | 10.00 | 40.00 | 0.60 |
+| **MiniMax-Internal-Model** | 5.00 | 20.00 | 0.30 |
 | **MiniMax-M3.1-Flash** | 1.00 | 4.00 | 0.10 |
 
 > [!NOTE]
 >
-> 请注意：
+> <ol>
+>   <li>计费项是token数；tokens字符比值根据使用场景的不同略有浮动，以实际消耗为准，字符数包括标点等</li>
+>   <li>Token与字符比（估算）：1600 中文字符约消耗 1000 tokens</li>
+>   <li>关于MiniMax-Internal-Model，更多详情可[点击查看](https://www.minimax.cn/news/mim)。</li>
+> </ol>
+
+### 三方模型
+
+| **模型** | **输入价格**  元/百万 tokens | **输出价格**  元/百万 tokens | **缓存读取**  元/百万 tokens |
+| :- | :-: | :-: | :-: |
+| **DeepSeek-Flash**（高峰） | 2.00 | 8.00 | 0.04 |
+| **DeepSeek-Flash**（空闲） | 1.00 | 4.00 | 0.02 |
+
+> [!NOTE]
 >
-> 1. 计费项是token数；tokens字符比值根据使用场景的不同略有浮动，以实际消耗为准，字符数包括标点等
-> 2. Token与字符比（估算）：1600 中文字符约消耗 1000 tokens
+> <ol>
+>   <li>当前模型版本：`DeepSeek-V4.1-Flash-1214`</li>
+>   <li>`DeepSeek-Flash` 沿用 DeepSeek 官方峰谷时段规则：北京时间工作日 09:00–12:00、14:00–18:00 为高峰，其余时段及周末、中国法定节假日全天为空闲（半价）。</li>
+> </ol>
 
 > [accordion] 历史模型
 >
@@ -302,6 +329,9 @@
 > | MiniMax-Hailuo-02 | 文生视频，图生视频，1080P 6s | 3.50 |
 > | MiniMax-Hailuo-02 | 图生视频，512P 6s | 0.60 |
 > | MiniMax-Hailuo-02 | 图生视频，512P 10s | 1.00 |
+> | T2V-01 / T2V-01-Director | 文生视频，720P 6s | 3.00 |
+> | I2V-01 / I2V-01-live / I2V-01-Director | 图生视频，720P 6s | 3.00 |
+> | S2V-01 | 主体参考生视频，720P 6s | 4.50 |
 
 ## 图片
 
@@ -532,40 +562,40 @@
 
 [立即充值](https://platform.minimax.cn/user-center/payment/balance)
 
-**语音识别（ASR）**
+### 语音识别
 
-| **计费项** | **接口** | **接口说明** | **单价** 元/小时 |
-| :- | :- | :- | :-: |
-| 语音识别 | Speech-to-Text | 音频转文本，支持流式返回、说话人分离与字幕（srt/vtt）导出。 | 2.50 |
+| **计费项** | **模型** | **单价** 元/小时 |
+| :- | :- | :-: |
+| 语音识别 | asr-1.0 | 2.50 |
 
-**语音合成（TTS）**
+### 语音合成
 
-| **计费项** | **模型** | **接口说明** | **单价** 元/万字符 |
-| :- | :- | :- | :-: |
-| 同步语音合成 T2A | speech-2.8-hd | 支持音量、语调、语速调整和混音，支持比特率、采样率相关参数调整，支持音频时长、音频大小等返回参数。适用于短文本快速合成，如闲聊、对话等场景。 | 3.50 |
-| 同步语音合成 T2A | speech-2.8-turbo | 同上，速度更快、成本更低。 | 2.00 |
-| 异步长文本语音合成 T2A Async | speech-2.8-hd | 支持文本到语音的异步生成，单次最大支持 100 万字符，生成结果支持异步检索。 | 3.50 |
-| 异步长文本语音合成 T2A Async | speech-2.8-turbo | 同上，速度更快、成本更低。 | 2.00 |
+| **计费项** | **模型** | **单价** 元/万字符 |
+| :- | :- | :-: |
+| 同步语音合成 | speech-2.8-hd | 3.50 |
+| 同步语音合成 | speech-2.8-turbo | 2.00 |
+| 异步长文本语音合成 | speech-2.8-hd | 3.50 |
+| 异步长文本语音合成 | speech-2.8-turbo | 2.00 |
 
 > [!NOTE]
 >
 > 计费单位为字符数，以 10,000 个字符（输入）为单位。1 个汉字算 2 个字符；英文字母、希腊字母、标点符号、特殊符号、空格、回车等各算 1 个字符。
 
-**音色管理**
+### 音色管理
 
-| **计费项** | **接口说明** | **单价** 元/音色 | **计费说明** |
-| :- | :- | :-: | :- |
-| **音色设计** Voice Design | 基于用户输入的声音描述 prompt 生成音色（voice\_id），可用于同步/异步语音合成接口。 | 9.90 | 生成音色时不立即收费，首次使用该音色进行合成时才计入。接口内的试听语音合成按 2.00 元/万字符计费。 |
-| **快速复刻** Voice Cloning | 基于大语言模型的音色克隆，无需超长时长的高质量原音频，即可在极短时间内完成音色复刻，并保持与原音色的高保真还原。 | 9.90 | 复刻音色时不立即收费，首次使用该音色进行合成时才计入。试听字符按所选试听模型的单价计费。 |
+| **计费项** | **音色单价** 元/音色 | **试听单价** 元/万字符 | **计费说明** |
+| :- | :-: | :-: | :- |
+| **音色设计** | 9.90 | 2.00 | 音色在首次用于[语音合成](#models/speech/tts)时扣费；试听文本在创建时扣费。 |
+| **快速复刻** | 9.90 | 按所选模型单价 | 音色在首次用于[语音合成](#models/speech/tts)时扣费；试听文本（可选）在复刻时扣费。 |
 
 > [accordion] 历史模型
 >
 > | **计费项** | **模型** | **单价** 元/万字符 |
 > | :- | :- | :-: |
-> | 同步语音合成 T2A | speech-2.6-hd / speech-02-hd | 3.50 |
-> | 同步语音合成 T2A | speech-2.6-turbo / speech-02-turbo | 2.00 |
-> | 异步长文本语音合成 T2A Async | speech-2.6-hd / speech-02-hd | 3.50 |
-> | 异步长文本语音合成 T2A Async | speech-2.6-turbo / speech-02-turbo | 2.00 |
+> | 同步语音合成 | speech-2.6-hd / speech-02-hd / speech-01-hd | 3.50 |
+> | 同步语音合成 | speech-2.6-turbo / speech-02-turbo / speech-01-turbo | 2.00 |
+> | 异步长文本语音合成 | speech-2.6-hd / speech-02-hd / speech-01-hd | 3.50 |
+> | 异步长文本语音合成 | speech-2.6-turbo / speech-02-turbo / speech-01-turbo | 2.00 |
 
 ## MCP
 
@@ -700,13 +730,15 @@ MiniMax 开放平台支持按量计费和资源包。结合使用的模型、预
 
 > [accordion] 关于音乐模型
 >
-> 音乐模型已于 2026 年 8 月 20 日下线，不再面向新用户提供服务，历史付费用户可继续使用现有 API 服务。如需体验或使用音乐生成能力，可前往 [**MiniMax Audio**](https://www.minimax.cn/audio)，或使用已发布在 [**Hugging Face**](https://huggingface.co/MiniMaxAI/MiniMax-Music3) 和 [**魔搭 ModelScope**](https://modelscope.cn/models/MiniMax/MiniMax-Music3) 的 MiniMax Music 3 开源模型。
+> 自 2026 年 8 月 20 日起，音乐生成与歌词生成接口不再面向新用户提供服务，历史付费用户可继续使用现有 API 服务。如需体验或使用音乐生成能力，可前往 [**MiniMax Audio**](https://www.minimax.cn/audio)，或使用已发布在 [**Hugging Face**](https://huggingface.co/MiniMaxAI/MiniMax-Music3) 和 [**魔搭 ModelScope**](https://modelscope.cn/models/MiniMax/MiniMax-Music3) 的 MiniMax Music 3 开源模型。
+>
+> 以下单价适用于继续使用该服务的历史付费用户：
 >
 > | **模型** | **单价**  元/首 |
 > | :- | :-: |
-> | Music-3.0（已下线） | 1.0 |
-> | Music-2.6（已下线） | 1.0 |
-> | 歌词生成（已下线） | 0.05 |
+> | Music-3.0 | 1.0 |
+> | Music-2.6 | 1.0 |
+> | 歌词生成 | 0.05 |
 > | Music-2.5+（已下线） | 1.0 |
 > | Music-2.5（已下线） | 1.0 |
 > | Music-2.0（已下线） | 0.25 |

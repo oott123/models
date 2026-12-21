@@ -1,3 +1,11 @@
+---
+agent:
+  instructions: Use this search API to find relevant content across this site with keywords or natural-language queries, instead of crawling individual pages. Results are returned in Markdown.
+  endpoint: https://platform.stepfun.com/docs/.well-known/search?q={query}
+  method: GET
+  documentation: https://developers.cloudflare.com/ai-search/how-to/search-for-agents/
+---
+
 > ## Documentation Index
 > Fetch the complete documentation index at: https://platform.stepfun.com/docs/llms.txt
 > Use this file to discover all available pages before exploring further.
@@ -5,6 +13,10 @@
 # API 定价
 
 API 调用按实际用量计费，单价以人民币计价。
+
+> [!NOTE]
+>
+> StepAudio 3 系列正式版已上线。请查看 [2026 年 12 月 18 日上线、迁移与定价公告](https://platform.stepfun.com/docs/zh/announcements/stepaudio-3-release.md)，了解 Chat 和 ASR 的价格，以及将于北京时间 2026 年 12 月 31 日失效的 4 个 Preview ID。
 
 ## 文本与多模态模型
 
@@ -16,6 +28,7 @@ API 调用按实际用量计费，单价以人民币计价。
 
 | Model ID | 输入价格（缓存未命中） | 输入价格（缓存命中） | 输出价格 |
 | - | - | - | - |
+| `step-5` | 7 | 0.70 | 20 |
 | `step-5-preview` | 7 | 0.70 | 20 |
 | `step-3.7-flash` | 1.35 | 0.27 | 8.1 |
 | `step-3.5-flash` | 0.7 | 0.14 | 2.1 |
@@ -24,7 +37,7 @@ API 调用按实际用量计费，单价以人民币计价。
 
 ## 语音模型
 
-**【价格说明】：StepAudio 3 系列模型及相关服务自北京时间 2026 年 11 月 23 日 中午12:00:00 起按下表新价格计费。生效前，已收费的模型及服务继续按原有标准计费，适用限时免费政策的模型限免至北京时间 2026 年 11 月 23 日上午11:59:59。同时，受上游算力资源成本上涨影响，为持续保障服务稳定性与推理质量，我们对部分语音模型的价格进行了调整，调整后的价格同样自北京时间 2026 年 11 月 23 日 中午 12:00:00 起生效。收费币种为人民币。**
+**【价格说明】：自北京时间 2026 年 11 月 23 日中午 12:00:00 起，StepAudio 3 系列模型及相关服务已按下表价格正式计费，限时免费政策已结束。同时，受上游算力资源成本上涨影响，为持续保障服务稳定性与推理质量，我们对部分语音模型的价格进行了调整，调整后的价格已包含在下表中，同样自北京时间 2026 年 11 月 23 日中午 12:00:00 起生效。收费币种为人民币。**
 
 ## StepAudio 3 系列
 
@@ -37,6 +50,7 @@ API 调用按实际用量计费，单价以人民币计价。
 | `stepaudio-3-gen` | 音频生成 | 95.00 元／百万输入文本计费字符 | 和 `stepaudio-3-tts` 语音合成一样，按输入文本的计费字符数计费，1 个英文字母算 1 个字符，1 个日文字符算 2.5 个字符，1 个汉字算 3 个字符，其他字符（包括数字、标点、空格）1 个算 1 个字符。 |
 | `stepaudio-3-music` | 音乐生成·第一档（无音频输入）：歌曲创作、纯音乐创作 | 16.00 元／输出音频小时 | 按实际生成的音频时长计费，按有无音频输入分两档。最小计价单位为秒，四舍五入为整秒数。 |
 | `stepaudio-3-music` | 音乐生成·第二档（有音频输入）：歌曲改编、清唱配乐 | 32.00 元／输出音频小时 | 按实际生成的音频时长计费，按有无音频输入分两档。最小计价单位为秒，四舍五入为整秒数。 |
+| `stepaudio-3-asr` | 语音识别 | 0.35 元／音频小时 | 按输入音频的时长计费。 |
 | `stepaudio-3-asr-max` | 语音识别 | 7.50 元／音频小时 | 按输入音频的时长计费。 |
 
 ## 其他模型
@@ -47,6 +61,7 @@ API 调用按实际用量计费，单价以人民币计价。
 
 | Model ID | 输入价格（缓存未命中） | 输入价格（缓存命中） | 输出价格 | 状态 |
 | - | - | - | - | - |
+| `stepaudio-3-chat` | 2.70 | 0.70 | 22.00 | 按量计费 |
 | `stepaudio-2.5-realtime` | 13.00 | 3.00 | 90.00 | 按量计费 |
 | `stepaudio-2.5-chat` | 13.00 | 3.00 | 32.00 | 按量计费 |
 | `step-1o-audio` | 25.00 | 5.00 | 60.00 | 按量计费 |
@@ -69,7 +84,7 @@ API 调用按实际用量计费，单价以人民币计价。
 
 | Model ID | 能力 | 单价 |
 | - | - | - |
-| `stepaudio-2.5-tts`、`step-tts-2`、`step-tts-mini` | 音色复刻 | 10.00 元／音色，把音色加入语音库时收费，试听接口只收合成费用 |
+| `stepaudio-2.5-tts`、`step-tts-2`、`step-tts-mini` | 音色复刻、音色设计 | 10.00 元／音色，把音色加入语音库时收费，试听接口只收合成费用 |
 
 > [!NOTE]
 >

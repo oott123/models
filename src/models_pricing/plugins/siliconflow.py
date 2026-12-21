@@ -32,6 +32,10 @@ _PRICE_ROLES = ("input", "output", "cache_read")
 _FLIGHT_CHUNK_PATTERN = re.compile(r'self\.__next_f\.push\(\[1,("(?:[^"\\]|\\.)*")\]\)')
 _MODELS_KEY = '"models":'
 
+# The page styles its tables with CSS modules, so class names read
+# `PricingSection_<name>__<hash>`; the hash changes between builds.
+_CSS_MODULE_PREFIX = "PricingSection_"
+
 
 class Plugin:
     provider_id = "siliconflow"
@@ -69,14 +73,10 @@ class Plugin:
                 models=[],
             )
 
-        container = section.parent.find(
-            "div", class_=lambda cls: cls and "overflow-hidden" in cls
-        )
-        rows = [
-            row
-            for row in container.find_all("div", recursive=True)
-            if "items-stretch" in (row.get("class") or [])
-        ]
+        container = section.find_next_sibling("div", class_=_css_module("table"))
+        if container is None:
+            raise ValueError("expected SiliconFlow chat pricing table after its heading")
+        rows = container.find_all("div", class_=_css_module("row"))
         context_tokens = _context_tokens(document.content)
         models = [
             model
@@ -156,17 +156,22 @@ def _model_from_row(row, document: RawDocument, context_tokens: dict[str, int | 
     )
 
 
+def _css_module(*names: str):
+    prefixes = tuple(f"{_CSS_MODULE_PREFIX}{name}__" for name in names)
+    return lambda cls: cls is not None and cls.startswith(prefixes)
+
+
 def _model_name(link) -> str:
     return link.get_text(strip=True)
 
 
 def _condition(cell) -> str:
-    span = cell.find("span", class_=lambda cls: cls and "flex-1" in cls)
+    span = cell.find("span", class_=_css_module("labels"))
     return span.get_text(strip=True) if span else ""
 
 
 def _price(cell) -> Decimal | None:
-    span = cell.find("span", class_=lambda cls: cls and "w-[82px]" in cls)
+    span = cell.find("span", class_=_css_module("priceValue", "freePrice", "missingPrice"))
     value = span.get_text(strip=True) if span else ""
     if value in {"", "-"}:
         return None

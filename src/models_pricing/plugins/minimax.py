@@ -26,6 +26,7 @@ from models_pricing.plugins._table import extract_html_or_markdown_tables
 
 PRICING_URL = "https://platform.minimaxi.com/docs/pricing/overview.md"
 TEXT_GENERATION_URL = "https://platform.minimaxi.com/docs/guides/text-generation.md"
+MODELS_MATRIX_URL = "https://platform.minimaxi.com/docs/guides/text-models-matrix.md"
 
 _MODEL_COLUMN = "模型"
 _CONTEXT_TABLE_MODEL_COLUMN = "模型名称"
@@ -47,15 +48,20 @@ _REQUIRED_COLUMNS = ("输入价格", "输出价格")
 # tab markers ("[tab] 标准" / "[tab] 优先") and may be blockquoted.
 _PRIORITY_MARKER = re.compile(r"^\s*(?:>\s?)*\[tab\]\s*优先", re.M)
 
-# The text generation guide documents effort levels in one section. A single
-# sentence names the models that accept them, the levels, and the shared
-# default ("`MiniMax-M4` 和 `MiniMax-M3.1-Flash` 的 `effort` 可取 `low`、…，
-# 省略时均默认为 `max`").
-_EFFORT_SECTION = re.compile(r"^### 思考深度档位（effort）\n(?P<body>.*?)(?=^#{1,3} |\Z)", re.M | re.S)
-_EFFORT_SENTENCE = re.compile(
-    r"(?P<models>`[^`]+`(?:\s*[和、]\s*`[^`]+`)*)\s*的\s*`effort` 可取 (?P<list>`[a-z]+`(?:、`[a-z]+`)*)"
-    r"[^。]*?省略时均?默认为 `(?P<value>[a-z]+)`"
-)
+# Third-party models (e.g. DeepSeek-Flash) list one row per time-of-day band:
+# 高峰 (peak, the list price) and 空闲 (off-peak, half price). The schema has no
+# time dimension, so the peak row is kept and off-peak rows are dropped.
+_OFF_PEAK_MARKER = "空闲"
+
+# The model matrix page has a parameter table whose effort column (headed by
+# the per-protocol field names, "`output_config.effort` `reasoning_effort` …")
+# lists each model's levels and default ("`low` / … / `max` 默认 `max`"), or
+# "不支持深度调节" for models without effort control. One row may name several
+# models as inline code.
+_EFFORT_COLUMN = "`output_config.effort`"
+_EFFORT_LEVELS = re.compile(r"`[a-z]+`(?:\s*/\s*`[a-z]+`)+")
+_EFFORT_DEFAULT = re.compile(r"默认 `(?P<value>[a-z]+)`")
+_NO_EFFORT = "不支持深度调节"
 
 
 class Plugin:
@@ -66,12 +72,14 @@ class Plugin:
     sources = [
         PricingSource(url=PRICING_URL, description="MiniMax pay-as-you-go pricing documentation"),
         PricingSource(url=TEXT_GENERATION_URL, description="MiniMax text generation model overview"),
+        PricingSource(url=MODELS_MATRIX_URL, description="MiniMax text model comparison"),
     ]
 
     def fetch(self, context: PluginContext) -> list[RawDocument]:
         return [
             context.fetch.get_text(PRICING_URL, cache_key="minimax-pricing-overview"),
             context.fetch.get_text(TEXT_GENERATION_URL, cache_key="minimax-text-generation"),
+            context.fetch.get_text(MODELS_MATRIX_URL, cache_key="minimax-text-models-matrix"),
         ]
 
     def parse(
@@ -93,7 +101,8 @@ class Plugin:
                     models[model_id] = models[model_id].model_copy(
                         update={"limits": ModelLimits(context_tokens=context_tokens)}
                     )
-            for model_id, (efforts, default) in _reasoning_efforts(text_generation).items():
+        for matrix in (document for document in documents if document.url == MODELS_MATRIX_URL):
+            for model_id, (efforts, default) in _reasoning_efforts(matrix).items():
                 if model_id in models:
                     models[model_id] = models[model_id].model_copy(
                         update={"reasoning_efforts": efforts, "default_reasoning_effort": default}
@@ -129,19 +138,29 @@ def _context_windows(document: RawDocument) -> dict[str, int]:
     return windows
 
 
-def _reasoning_efforts(document: RawDocument) -> dict[str, tuple[list[ReasoningEffort], ReasoningEffort]]:
-    section = _EFFORT_SECTION.search(document.content)
-    if section is None:
-        return {}
-    sentence = _EFFORT_SENTENCE.search(section.group("body"))
-    if sentence is None:
-        raise ValueError("MiniMax effort section lacks the models, levels, and default sentence")
-    efforts = parse_reasoning_efforts(level.strip("`") for level in sentence.group("list").split("、"))
-    default = parse_reasoning_efforts([sentence.group("value")])[0]
-    return {
-        normalize_model_id(model): (efforts, default)
-        for model in re.findall(r"`([^`]+)`", sentence.group("models"))
-    }
+def _reasoning_efforts(document: RawDocument) -> dict[str, tuple[list[ReasoningEffort], ReasoningEffort | None]]:
+    levels: dict[str, tuple[list[ReasoningEffort], ReasoningEffort | None]] = {}
+    for table in extract_html_or_markdown_tables(document.content):
+        for row in table:
+            column = next((header for header in row if header.startswith(_EFFORT_COLUMN)), None)
+            if column is None:
+                continue
+            value = row[column]
+            if _NO_EFFORT in value:
+                efforts: list[ReasoningEffort] = []
+                default: ReasoningEffort | None = None
+            else:
+                listed = _EFFORT_LEVELS.search(value)
+                default_match = _EFFORT_DEFAULT.search(value)
+                if listed is None or default_match is None:
+                    raise ValueError(f"unrecognized MiniMax effort cell {value!r}")
+                efforts = parse_reasoning_efforts(level.strip().strip("`") for level in listed.group(0).split("/"))
+                default = parse_reasoning_efforts([default_match.group("value")])[0]
+            for model in re.findall(r"`([^`]+)`", row.get(_MODEL_COLUMN, "")):
+                levels[normalize_model_id(model)] = (efforts, default)
+    if not levels:
+        raise ValueError("expected MiniMax model matrix with an effort column")
+    return levels
 
 
 def _language_section(content: str) -> str:
@@ -196,7 +215,10 @@ def _models_from_table(table: list[dict[str, str]], document: RawDocument) -> li
     grouped: dict[str, list[_ParsedRow]] = {}
     for row in table:
         cells = {_normalize_header(header): value for header, value in row.items()}
-        model_name, bounds = _model_and_bounds(_model_cell(cells))
+        model_cell = _model_cell(cells)
+        if _OFF_PEAK_MARKER in model_cell:
+            continue
+        model_name, bounds = _model_and_bounds(model_cell)
         if not model_name:
             continue
 

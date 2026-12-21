@@ -472,6 +472,8 @@ def test_anthropic_effort_page_sets_levels(tmp_path: Path) -> None:
     # The default comes from the overview's "Default effort" row.
     assert models["claude-opus-5-5"].reasoning_efforts == ["low", "medium", "high", "xhigh", "max"]
     assert models["claude-opus-5-5"].default_reasoning_effort == "medium"
+    # "Claude 4.7 and later models support both levels."
+    assert models["claude-opus-4-7"].reasoning_efforts == ["low", "medium", "high", "xhigh", "max"]
     # Opus 4.6 is listed for max but not for xhigh, and has no overview default.
     assert models["claude-opus-4-6"].reasoning_efforts == ["low", "medium", "high", "max"]
     assert models["claude-opus-4-6"].default_reasoning_effort is None
@@ -893,26 +895,14 @@ def test_stepfun_reasoning_guide_sets_efforts(tmp_path: Path) -> None:
     provider = StepFunPlugin().parse(documents, _context(tmp_path))
     models = {model.id: model for model in provider.models}
 
-    # "Step 5 Preview 与 Step 3.7 Flash 支持 ..." names two models in one clause.
+    assert models["step-5"].reasoning_efforts == ["low", "medium", "high", "xhigh", "max"]
+    # The "Step 5 Preview、Step 3.7 Flash" row names two models in one cell.
     assert models["step-5-preview"].reasoning_efforts == ["low", "medium", "high"]
     assert models["step-3-7-flash"].reasoning_efforts == ["low", "medium", "high"]
     assert models["step-3-5-flash"].reasoning_efforts == ["low", "high"]
     # The guide names no default level, and the dated snapshot is not named.
     assert models["step-5-preview"].default_reasoning_effort is None
     assert models["step-3-5-flash-2603"].reasoning_efforts is None
-
-
-def test_stepfun_reasoning_guide_lists_unpriced_models() -> None:
-    from models_pricing.plugins.stepfun import _reasoning_efforts
-
-    document = RawDocument(
-        url="https://platform.stepfun.com/docs/zh/guides/developer/reasoning.md",
-        content=Path("tests/fixtures/stepfun/reasoning.md").read_text(encoding="utf-8"),
-        retrieved_at=datetime.now(UTC),
-    )
-
-    # Step 5 is not in the pricing fixture yet; the guide still lists it.
-    assert _reasoning_efforts(document)["step-5"] == ["low", "medium", "high", "xhigh", "max"]
 
 
 def test_stepfun_fixture_parse(tmp_path: Path) -> None:
@@ -998,10 +988,12 @@ def test_siliconflow_fixture_parse(tmp_path: Path) -> None:
     assert glm52.prices.cache_read is not None
     assert glm52.prices.cache_read.price == Decimal("2")
 
-    # Free model ("免费") prices every kind at 0.
-    xing41 = next(model for model in provider.models if model.name == "XingChenAGI/Xing4.1-Preview")
-    assert xing41.prices.cache_read is not None
-    assert xing41.prices.cache_read.price == 0
+    # Free model ("免费") prices its listed kinds at 0.
+    hunyuan = next(model for model in provider.models if model.name == "tencent/Hunyuan-MT-7B")
+    assert hunyuan.prices.input is not None
+    assert hunyuan.prices.input.price == 0
+    assert hunyuan.prices.output is not None
+    assert hunyuan.prices.output.price == 0
 
     # Token-range tiered model.
     qwen35 = next(model for model in provider.models if model.name == "Qwen/Qwen3.5-9B")
@@ -1075,9 +1067,25 @@ def test_minimax_fixture_parse_text_models_only(tmp_path: Path) -> None:
     assert m3.prices.output is not None
     assert [tier.price for tier in m3.prices.output.tiers] == [Decimal("8.40"), Decimal("16.80")]
 
+    # Third-party models list peak and off-peak rows; only the peak (list) price
+    # is exported, as a flat price rather than overlapping tiers.
+    deepseek = next(model for model in provider.models if model.id == "deepseek-flash")
+    assert deepseek.prices.input is not None
+    assert deepseek.prices.input.type == "flat"
+    assert deepseek.prices.input.price == Decimal("2.00")
+    assert deepseek.prices.cache_read is not None
+    assert deepseek.prices.cache_read.price == Decimal("0.04")
+
     model_ids = {model.id for model in provider.models}
     # Only the standard service tier is exported; the 1.5x priority service is skipped.
-    assert len(provider.models) == 3
+    assert model_ids == {
+        "minimax-m4",
+        "minimax-m4-highspeed",
+        "minimax-internal-model",
+        "minimax-m3-1-flash",
+        "minimax-m3",
+        "deepseek-flash",
+    }
     assert "minimax-m2-7" not in model_ids
     assert "m2-her" not in model_ids
     assert "speech-2-8-hd" not in model_ids
@@ -1098,6 +1106,11 @@ def test_minimax_text_generation_context_windows(tmp_path: Path) -> None:
             content=Path("tests/fixtures/minimax/text-generation.md").read_text(encoding="utf-8"),
             retrieved_at=retrieved_at,
         ),
+        RawDocument(
+            url="https://platform.minimaxi.com/docs/guides/text-models-matrix.md",
+            content=Path("tests/fixtures/minimax/text-models-matrix.md").read_text(encoding="utf-8"),
+            retrieved_at=retrieved_at,
+        ),
     ]
 
     provider = MinimaxPlugin().parse(documents, _context(tmp_path))
@@ -1114,8 +1127,16 @@ def test_minimax_text_generation_context_windows(tmp_path: Path) -> None:
     assert flash.limits.context_tokens == 1000000
     assert flash.reasoning_efforts == ["low", "medium", "high", "xhigh", "max"]
     assert flash.default_reasoning_effort == "max"
-    assert m3.reasoning_efforts is None
+    # A matrix row can name several models at once.
+    highspeed = next(model for model in provider.models if model.id == "minimax-m4-highspeed")
+    assert highspeed.reasoning_efforts == ["low", "medium", "high", "xhigh", "max"]
+    # M3 can toggle thinking but does not accept effort levels.
+    assert m3.reasoning_efforts == []
     assert m3.default_reasoning_effort is None
+    # Third-party models have their own default.
+    deepseek = next(model for model in provider.models if model.id == "deepseek-flash")
+    assert deepseek.reasoning_efforts == ["low", "medium", "high", "xhigh", "max"]
+    assert deepseek.default_reasoning_effort == "high"
 
 
 def test_zenmux_fixture_parse_prefixes_and_tiers(tmp_path: Path) -> None:
@@ -1436,42 +1457,48 @@ def test_google_fixture_parse(tmp_path: Path) -> None:
     # without a Standard pricing table (Lyria, Gemma, the tools/agents pages)
     # must be skipped.
     model_ids = {model.id for model in provider.models}
-    assert {"gemini-4-carbon", "gemini-4-argon", "gemini-4-hydrogen"} <= model_ids
+    assert {"gemini-4-carbon", "gemini-helium", "gemini-4-hydrogen"} <= model_ids
     assert "lyria-3-clip-preview" not in model_ids
     assert "gemma-4" not in model_ids
     assert "pricing-for-tools" not in model_ids
 
-    argon = next(model for model in provider.models if model.id == "gemini-4-argon")
-    assert argon.name == "Gemini 4 Argon"
-    assert argon.currency == "USD"
-    assert argon.prices.input is not None
-    assert argon.prices.input.price == Decimal("2.00")
-    assert argon.prices.output is not None
-    assert argon.prices.output.price == Decimal("10.00")
-    assert argon.prices.cache_read is not None
-    assert argon.prices.cache_read.price == Decimal("0.10")
+    # Each tier is a table labelled by the line before it; only the Standard
+    # table is read, not the Batch/Flex/Priority ones after it.
+    helium = next(model for model in provider.models if model.id == "gemini-helium")
+    assert helium.name == "Gemini Helium"
+    assert helium.currency == "USD"
+    assert helium.prices.input is not None
+    assert helium.prices.input.price == Decimal("1.50")
+    assert helium.prices.output is not None
+    assert helium.prices.output.price == Decimal("7.50")
+    assert helium.prices.cache_read is not None
+    assert helium.prices.cache_read.price == Decimal("0.075")
+
+    # Sections without tier labels use their single bare table.
+    live = next(model for model in provider.models if model.id == "gemini-live-1")
+    assert live.prices.input is not None
+    assert live.prices.input.price == Decimal("0.75")
 
     # A section naming several models applies its table to all of them.
     assert "gemini-3.8-live-extended-thinking" in model_ids
 
     # Prompt-length tiers include a second row written without the trailing
     # "tokens" ("$15.00, prompts > 200k"); it must not be dropped.
-    pro = next(model for model in provider.models if model.id == "gemini-2.5-pro")
+    pro = next(model for model in provider.models if model.id == "gemini-3.1-pro-preview")
     assert pro.prices.input is not None
     assert pro.prices.input.type == "tiered"
-    assert [tier.price for tier in pro.prices.input.tiers] == [Decimal("1.25"), Decimal("2.50")]
+    assert [tier.price for tier in pro.prices.input.tiers] == [Decimal("2.00"), Decimal("4.00")]
     assert [tier.max_input_tokens for tier in pro.prices.input.tiers] == [200000, None]
     assert pro.prices.output is not None
-    assert [tier.price for tier in pro.prices.output.tiers] == [Decimal("10.00"), Decimal("15.00")]
+    assert [tier.price for tier in pro.prices.output.tiers] == [Decimal("12.00"), Decimal("18.00")]
     assert pro.prices.cache_read is not None
-    assert [tier.price for tier in pro.prices.cache_read.tiers] == [Decimal("0.125"), Decimal("0.25")]
+    assert [tier.price for tier in pro.prices.cache_read.tiers] == [Decimal("0.20"), Decimal("0.40")]
 
     # Audio-priced rows keep the token rate and drop the $/min equivalent.
-    flash = next(model for model in provider.models if model.id == "gemini-2.5-flash")
-    assert flash.prices.input is not None
-    assert flash.prices.input.price == Decimal("0.30")
-    assert flash.prices.cache_read is not None
-    assert flash.prices.cache_read.price == Decimal("0.03")
+    assert live.prices.output is not None
+    assert live.prices.output.price == Decimal("4.50")
+    assert live.prices.cache_read is not None
+    assert live.prices.cache_read.price == Decimal("0.0375")
 
     # Image-output rows price per image, not per token, so no output price is
     # recorded for them.
@@ -1500,7 +1527,7 @@ def test_google_model_pages_set_limits(tmp_path: Path) -> None:
                 content=Path(f"tests/fixtures/google/model-{slug}.md").read_text(encoding="utf-8"),
                 retrieved_at=retrieved_at,
             )
-            for slug in ("gemini-4-carbon", "gemini-2.5-flash")
+            for slug in ("gemini-helium", "gemini-2.5-flash-lite")
         ),
     ]
 
@@ -1509,22 +1536,22 @@ def test_google_model_pages_set_limits(tmp_path: Path) -> None:
 
     # Newer pages state a unified context window and a "Max output" whose first
     # figure is the default synchronous limit, not the long-decode one.
-    carbon = models["gemini-4-carbon"]
-    assert carbon.limits.context_tokens == 1048576
-    assert carbon.limits.max_input_tokens is None
-    assert carbon.limits.max_output_tokens == 65536
-    assert carbon.input_modalities == ["text", "image", "video", "audio", "pdf"]
+    helium = models["gemini-helium"]
+    assert helium.limits.context_tokens == 1048576
+    assert helium.limits.max_input_tokens is None
+    assert helium.limits.max_output_tokens == 65536
+    assert helium.input_modalities == ["text", "image", "video", "audio", "pdf"]
 
     # Older pages state separate input and output token limits.
-    flash = models["gemini-2.5-flash"]
-    assert flash.limits.context_tokens is None
-    assert flash.limits.max_input_tokens == 1048576
-    assert flash.limits.max_output_tokens == 65536
-    assert flash.input_modalities == ["text", "image", "video", "audio"]
+    flash_lite = models["gemini-2.5-flash-lite"]
+    assert flash_lite.limits.context_tokens is None
+    assert flash_lite.limits.max_input_tokens == 1048576
+    assert flash_lite.limits.max_output_tokens == 65536
+    assert flash_lite.input_modalities == ["text", "image", "video", "audio", "pdf"]
 
     # Models without a fetched page keep empty capability data.
-    assert models["gemini-4-argon"].limits.context_tokens is None
-    assert models["gemini-4-argon"].input_modalities is None
+    assert models["gemini-4-carbon"].limits.context_tokens is None
+    assert models["gemini-4-carbon"].input_modalities is None
 
 
 def test_google_thinking_guide_sets_levels(tmp_path: Path) -> None:
@@ -1551,8 +1578,11 @@ def test_google_thinking_guide_sets_levels(tmp_path: Path) -> None:
     # "Off" means thinking is off by default, so there is no default level.
     assert models["gemini-2.5-flash-lite"].reasoning_efforts == ["low", "medium", "high"]
     assert models["gemini-2.5-flash-lite"].default_reasoning_effort is None
+    # Helium supports all five levels, including minimal and xhigh.
+    assert models["gemini-helium"].reasoning_efforts == ["minimal", "low", "medium", "high", "xhigh"]
+    assert models["gemini-helium"].default_reasoning_effort == "high"
     # Models missing from the table leave efforts unknown.
-    assert models["gemini-2.5-pro"].reasoning_efforts is None
+    assert models["gemini-live-1"].reasoning_efforts is None
 
 
 def test_google_genie_inputs_drop_user_controls() -> None:

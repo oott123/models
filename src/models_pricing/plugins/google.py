@@ -3,6 +3,8 @@ from __future__ import annotations
 import re
 from decimal import Decimal
 
+from bs4 import BeautifulSoup
+
 from models_pricing.core.fetch import RawDocument
 from models_pricing.core.normalize import map_modalities, normalize_model_id, parse_reasoning_efforts
 from models_pricing.core.plugin import PluginContext
@@ -68,23 +70,23 @@ _MODALITIES: dict[str, Modality] = {
 # modalities.
 _CONTROL_INPUTS = {"keyboard", "camera controls"}
 
-# Each model family is one `## ` section whose heading carries an `{% id=... %}`
-# marker and whose body lists the model ids as inline-code links.
-_SECTION_MARKER = re.compile(r"\{%.*?%\}")
+# Each model family is one `## ` section whose heading carries an `{#id}`
+# anchor and whose body lists the model ids as inline-code links.
+_SECTION_MARKER = re.compile(r"\{#[^}]*\}")
 _MODEL_LINK = re.compile(r"\[`(?P<id>[^`]+)`\]\(/docs/models/[^)]*\)")
-_TABLE_BLOCK = re.compile(r"\{% table %\}(?P<body>.*?)\{% /table %\}", re.S)
-_TAB_BLOCK = re.compile(r'\{% tab title="(?P<title>[^"]+)" %\}(?P<body>.*?)\{% /tab %\}', re.S)
-_TABLE_ROW_SEPARATOR = re.compile(r"^\s*---\s*$", re.M)
+_TABLE = re.compile(r"<table>.*?</table>", re.S)
 
-# The section body up to the first of these markers holds the model links; later
-# prose and tables can reference other models.
-_SECTION_BODY_MARKERS = ("{% hr /%}", "{% table %}", "{% tabs %}")
+# The section body up to the first table holds the model links; later prose and
+# tables can reference other models.
+_SECTION_BODY_MARKER = "<table>"
 
-# Only the Standard tab is exported: Batch/Flex are discounted and Priority is a
+# Each service tier is an HTML table preceded by a line naming the tier. Only
+# the Standard table is exported: Batch/Flex are discounted and Priority is a
 # premium service tier, and the export schema carries a single price per kind.
-# A few families (Live audio, Veo, Lyria, Gemma) have no selector and a single
+# A few families (Live audio, Lyria, Gemma) have no tier labels and a single
 # bare table whose only paid column is the Standard price.
 _STANDARD_TIER = "standard"
+_TIER_LABELS = {"standard", "batch", "flex", "priority"}
 
 # Table row label prefix -> export price kind. Longest labels first so the
 # "text input price" of embedding models is not swallowed by "input price".
@@ -293,11 +295,9 @@ def _section_name(heading: str) -> str:
 
 
 def _model_ids(body: str) -> list[str]:
-    stop = len(body)
-    for marker in _SECTION_BODY_MARKERS:
-        index = body.find(marker)
-        if index != -1:
-            stop = min(stop, index)
+    stop = body.find(_SECTION_BODY_MARKER)
+    if stop == -1:
+        stop = len(body)
     ids: list[str] = []
     for match in _MODEL_LINK.finditer(body[:stop]):
         model_id = match.group("id")
@@ -307,16 +307,17 @@ def _model_ids(body: str) -> list[str]:
 
 
 def _standard_table(body: str) -> str | None:
-    tabs = _TAB_BLOCK.search(body)
-    if tabs is not None:
-        for tab in _TAB_BLOCK.finditer(body):
-            if tab.group("title").strip().lower() != _STANDARD_TIER:
-                continue
-            table = _TABLE_BLOCK.search(tab.group("body"))
-            return table.group(0) if table is not None else None
+    tables = [(_preceding_line(body, match.start()).lower(), match.group(0)) for match in _TABLE.finditer(body)]
+    for label, table in tables:
+        if label == _STANDARD_TIER:
+            return table
+    if not tables or any(label in _TIER_LABELS for label, _ in tables):
         return None
-    table = _TABLE_BLOCK.search(body)
-    return table.group(0) if table is not None else None
+    return tables[0][1]
+
+
+def _preceding_line(body: str, index: int) -> str:
+    return body[:index].rstrip().rsplit("\n", 1)[-1].strip()
 
 
 def _prices_from_table(table: str, document: RawDocument) -> PriceSet:
@@ -343,28 +344,11 @@ def _prices_from_table(table: str, document: RawDocument) -> PriceSet:
 
 
 def _table_rows(table: str) -> list[list[str]]:
-    body = _TABLE_BLOCK.search(table)
-    if body is None:
-        return []
-    rows: list[list[str]] = []
-    for chunk in _TABLE_ROW_SEPARATOR.split(body.group("body")):
-        cells = _row_cells(chunk)
-        if cells:
-            rows.append(cells)
-    return rows
-
-
-def _row_cells(chunk: str) -> list[str]:
-    cells: list[str] = []
-    for line in chunk.split("\n"):
-        stripped = line.strip()
-        if not stripped:
-            continue
-        if stripped.startswith("* "):
-            cells.append(stripped[2:].strip())
-        elif cells:
-            cells[-1] = f"{cells[-1]}\n{stripped}"
-    return cells
+    # Row labels use `th` in some body rows, so header and data cells are read
+    # alike; cell text keeps its line breaks because tiered prices sit one per
+    # line.
+    soup = BeautifulSoup(table, "html.parser")
+    return [[cell.get_text("\n").strip() for cell in tr.find_all(["th", "td"])] for tr in soup.find_all("tr")]
 
 
 def _cell_lines(value: str) -> list[str]:

@@ -1,3 +1,11 @@
+---
+agent:
+  instructions: Use this search API to find relevant content across this site with keywords or natural-language queries, instead of crawling individual pages. Results are returned in Markdown.
+  endpoint: https://platform.stepfun.com/docs/.well-known/search?q={query}
+  method: GET
+  documentation: https://developers.cloudflare.com/ai-search/how-to/search-for-agents/
+---
+
 > ## Documentation Index
 > Fetch the complete documentation index at: https://platform.stepfun.com/docs/llms.txt
 > Use this file to discover all available pages before exploring further.
@@ -12,19 +20,47 @@
 
 ## 推理强度控制
 
-模型可通过参数控制思考深度。Step 5 支持 `low`、`medium`、`high`、`xhigh`、`max`；Step 5 Preview 与 Step 3.7 Flash 支持 `low`、`medium`、`high`；Step 3.5 Flash 支持 `low`、`high`。Chat Completion API 使用 `reasoning_effort`；Messages API 使用 `output_config.effort`。
+推理强度用于控制模型在生成回答前投入的推理量。较高的推理强度通常会消耗更多思考 Token，并增加响应时间。实际效果因任务而异，提高推理强度并不一定能获得更好的结果。
 
-| 推理强度 | 适用场景 |
-| :- | :- |
-| `low` | 简单问答、摘要、改写、信息抽取 |
-| `medium` | 默认推荐，适合一般推理和多步骤任务 |
-| `high` | 复杂推理、数学、规划、代码分析 |
-| `xhigh` | 高难度推理、长链路 Agent 任务与大型代码工程 |
-| `max` | 对结果质量要求最高的难题，耗时和 token 用量最大 |
+不同模型支持的推理强度如下。
+
+| 模型 | 支持的推理强度 |
+| - | - |
+| Step 5 | `low`、`medium`、`high`、`xhigh`、`max` |
+| Step 5 Preview、Step 3.7 Flash | `low`、`medium`、`high` |
+| Step 3.5 Flash | `low`、`high` |
+
+### 如何选择推理强度
+
+对于 Step 5，**建议日常使用优先选择 `high`**。处理难度较高的任务时，可尝试 `xhigh`。对于较简单的任务，如需减少 Token 消耗或缩短响应时间，可选择 `low` 或 `medium`。
+
+| 推理强度 | 推荐场景 |
+| - | - |
+| `low` | 简单问答、文本改写、信息抽取等对响应速度要求较高的任务。 |
+| `medium` | 文本摘要、内容整理、基础推理等只需少量推理步骤即可完成的任务。 |
+| `high`（推荐） | 日常编程、代码分析、文档撰写、研究分析及多步骤 Agent 任务，兼顾任务效果与 Token 消耗。 |
+| `xhigh` | 复杂问题排查、跨文件代码重构、多步骤推理与规划等需要更深入分析的任务。 |
+| `max` | 极高难度、需要极深推理与规划的复杂任务。 |
 
 > [!NOTE]
 >
-> 基础调用示例见[快速开始](https://platform.stepfun.com/docs/zh/quickstart/overview.md)。参数字段说明见 [Chat Completion API](https://platform.stepfun.com/docs/zh/api-reference/chat/chat-completion-create.md#请求参数) 和 [Messages API](https://platform.stepfun.com/docs/zh/api-reference/chat/messages-create.md#请求参数)。
+> **提示**
+>
+> `max` 通常会消耗更多思考 Token，响应时间也更长。对于日常任务，其效果未必优于 `high` 或 `xhigh`，建议根据实际任务表现选择合适的推理强度。
+
+### 设置推理强度
+
+不同 API 使用的参数如下。
+
+| API | 参数 |
+| - | - |
+| Chat Completions API | `reasoning_effort` |
+| Messages API | `output_config.effort` |
+| Responses API | `reasoning.effort` |
+
+> [!NOTE]
+>
+> 基础调用示例见[快速开始](https://platform.stepfun.com/docs/zh/quickstart/overview.md)。参数字段说明见 [Chat Completion API](https://platform.stepfun.com/docs/zh/api-reference/chat/chat-completion-create.md#请求参数)、[Messages API](https://platform.stepfun.com/docs/zh/api-reference/chat/messages-create.md#请求参数) 和 [Responses API](https://platform.stepfun.com/docs/zh/api-reference/responses/responses-create.md#请求参数)。
 
 ## 文本推理调用示例
 
@@ -179,10 +215,6 @@ reasoning = completion.choices[0].message.reasoning
 * **深度思考优势**：模型在接收到图片及文字提示后，会首先经过内部思考（reasoning）再输出最终结果。这一过程有助于完成复杂的关联和因果推理，但可能会使响应时间略有延迟，应据此考虑超时设置。
 * **图片数据格式**：确保传入的图片数据使用正确的 Base64 编码格式，并按照 API 要求指定图片类型（如 JPG/JPEG、PNG、静态 GIF、WebP 等）和细节参数，保证推理的准确性。详见[文档](https://platform.stepfun.com/docs/zh/guides/models/vision.md#关键术语)
 * **错误处理与日志记录**：在输出时已加入 Trace ID，若遇到模型推理问题，可将此 ID 反馈给我们。
-
-## 智能路由（Step Plan 专属）
-
-`step-router-v1` 是阶跃星辰为 Step Plan 通道提供的智能路由模型，按请求特征自动在 `step-5-preview` 与 `step-3.7-flash` 之间切换，复杂决策由 Step 5 Preview 承载，高频执行由 Flash 承载。详细使用方式与最佳实践见 [Step Router V1 智能路由](https://platform.stepfun.com/docs/zh/guides/developer/step-router.md)。
 
 
 This documentation is built and hosted on [Mintlify](https://mintlify.com), a developer documentation platform.

@@ -47,11 +47,18 @@ _COMPARISON_ROWS = {"context window": "context_tokens", "max output": "max_outpu
 _DEFAULT_EFFORT_ROW = "default effort"
 
 # The effort page lists the models that accept effort in its frontmatter;
-# pinned ids carry a date suffix ("claude-opus-4-5-20251101"). Levels that only
-# some of them accept say so in the levels table ("Available on A, B, and C.").
+# pinned ids carry a date suffix ("claude-opus-4-5-20251101"). The levels table
+# marks `max` and `xhigh` as available on "most models" and links to a paragraph
+# that names a version floor for both levels plus the older models that only
+# accept `max`: "Claude 4.7 and later models support both levels. The only
+# other models that support `max` are A, B, and C. They don't support `xhigh`."
 _SUPPORTED_MODELS_BLOCK = re.compile(r"^  supportedModels:\n(?P<items>(?:    - .+\n)+)", flags=re.M)
 _SNAPSHOT_DATE_SUFFIX = re.compile(r"-\d{8}$")
-_AVAILABLE_ON = re.compile(r"Available on (?P<names>.+?)\.(?:\s|$)")
+_MAX_XHIGH_LINK = "#models-that-support-max-and-xhigh"
+_MAX_XHIGH_LEVELS = {"max", "xhigh"}
+_MAX_XHIGH_FLOOR = re.compile(r"Claude (?P<major>\d+)(?:\.(?P<minor>\d+))? and later models support both levels\.")
+_MAX_ONLY = re.compile(r"The only other models that support `max` are (?P<names>.+?)\. They don.t support `xhigh`\.")
+_MODEL_VERSION = re.compile(r"^claude-[a-z]+-(?P<major>\d+)(?:-(?P<minor>\d+))?$")
 _NAME_LIST_SEPARATOR = re.compile(r",\s*(?:and\s+)?|\s+and\s+")
 
 
@@ -220,6 +227,15 @@ def _effort_levels(document: RawDocument) -> dict[str, list[ReasoningEffort]]:
         for line in block.group("items").splitlines()
     ]
     levels: dict[str, list[str]] = {model_id: [] for model_id in supported}
+    floor = _MAX_XHIGH_FLOOR.search(document.content)
+    max_only = _MAX_ONLY.search(document.content)
+    if floor is None or max_only is None:
+        raise ValueError("Anthropic effort page has no max/xhigh model support paragraph")
+    min_version = (int(floor.group("major")), int(floor.group("minor") or 0))
+    max_only_ids = [normalize_model_id(name) for name in _NAME_LIST_SEPARATOR.split(max_only.group("names"))]
+    for model_id in max_only_ids:
+        if model_id not in levels:
+            raise ValueError(f"Anthropic effort page names unsupported max-only model {model_id!r}")
     rows = [
         row
         for table in extract_html_or_markdown_tables(document.content)
@@ -230,17 +246,28 @@ def _effort_levels(document: RawDocument) -> dict[str, list[ReasoningEffort]]:
         raise ValueError("Anthropic effort page has no effort levels table")
     for row in rows:
         level = row["Level"].strip().strip("`")
-        available = _AVAILABLE_ON.search(row["Description"])
-        model_ids = (
-            [normalize_model_id(name) for name in _NAME_LIST_SEPARATOR.split(available.group("names"))]
-            if available
-            else supported
-        )
+        if _MAX_XHIGH_LINK not in row["Description"]:
+            model_ids = supported
+        elif level in _MAX_XHIGH_LEVELS:
+            model_ids = [
+                model_id
+                for model_id in supported
+                if _model_version(model_id) >= min_version or (level == "max" and model_id in max_only_ids)
+            ]
+        else:
+            raise ValueError(f"Anthropic effort level {level!r} links to the max/xhigh support paragraph")
         for model_id in model_ids:
-            if model_id not in levels:
-                raise ValueError(f"Anthropic effort level {level!r} names unsupported model {model_id!r}")
             levels[model_id].append(level)
     return {model_id: parse_reasoning_efforts(values) for model_id, values in levels.items()}
+
+
+def _model_version(model_id: str) -> tuple[int, int]:
+    # Ids without a version number (e.g. "claude-mythos-preview") rank below
+    # every floor; the support paragraph names them explicitly instead.
+    match = _MODEL_VERSION.match(model_id)
+    if match is None:
+        return (0, 0)
+    return (int(match.group("major")), int(match.group("minor") or 0))
 
 
 def _record_limits(values: dict[str, dict[str, int]], model_name: str, context: str, max_output: str | None) -> None:

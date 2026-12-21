@@ -71,7 +71,7 @@ curl -L --fail --compressed \
   "https://ai.google.dev/gemini-api/docs/thinking.md.txt"
 # Model pages carry the limits and input modalities; one page per label format
 # (unified context window vs separate input/output token limits) is enough.
-for slug in gemini-4-carbon gemini-2.5-flash; do
+for slug in gemini-helium gemini-2.5-flash-lite; do
   curl -L --fail --compressed \
     -o "$ROOT_DIR/tests/fixtures/google/model-${slug}.md" \
     "https://ai.google.dev/gemini-api/docs/models/${slug}.md.txt"
@@ -116,6 +116,10 @@ curl -L --fail --compressed \
 curl -L --fail --compressed \
   -o "$ROOT_DIR/tests/fixtures/minimax/text-generation.md" \
   "https://platform.minimaxi.com/docs/guides/text-generation.md"
+# Effort levels per model live in the model comparison page.
+curl -L --fail --compressed \
+  -o "$ROOT_DIR/tests/fixtures/minimax/text-models-matrix.md" \
+  "https://platform.minimaxi.com/docs/guides/text-models-matrix.md"
 
 # Xiaomi's docs moved to mimo.mi.com, which server-renders the pricing tables;
 # platform.xiaomimimo.com/docs only serves an SPA shell. pricing.md is a frozen

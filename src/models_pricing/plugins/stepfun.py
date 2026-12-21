@@ -21,11 +21,10 @@ from models_pricing.plugins._table import extract_html_or_markdown_tables
 PRICING_URL = "https://platform.stepfun.com/docs/zh/guides/pricing/details.md"
 REASONING_URL = "https://platform.stepfun.com/docs/zh/guides/developer/reasoning.md"
 
-# The reasoning guide states effort levels in one paragraph of clauses such as
-# "Step 5 Preview 与 Step 3.7 Flash 支持 `low`、`medium`、`high`".
-_EFFORT_PARAGRAPH_MARKER = "控制思考深度"
-_CLAUSE_SEPARATOR = re.compile(r"[；。]")
-_EFFORT_CLAUSE = re.compile(r"(?P<names>[A-Za-z0-9. ]+?(?: 与 [A-Za-z0-9. ]+?)*) 支持 (?P<list>`[a-z]+`(?:、`[a-z]+`)*)")
+# The reasoning guide tabulates effort levels per model; one row can name
+# several models, e.g. "Step 5 Preview、Step 3.7 Flash | `low`、`medium`、`high`".
+_EFFORT_MODEL_COLUMN = "模型"
+_EFFORT_LEVELS_COLUMN = "支持的推理强度"
 
 
 class Plugin:
@@ -82,19 +81,16 @@ class Plugin:
 
 
 def _reasoning_efforts(document: RawDocument) -> dict[str, list[ReasoningEffort]]:
-    paragraph = next((line for line in document.content.splitlines() if _EFFORT_PARAGRAPH_MARKER in line), None)
-    if paragraph is None:
-        raise ValueError("StepFun reasoning guide has no effort paragraph")
     efforts: dict[str, list[ReasoningEffort]] = {}
-    for clause in _CLAUSE_SEPARATOR.split(paragraph):
-        match = _EFFORT_CLAUSE.fullmatch(clause.strip())
-        if match is None:
-            continue
-        levels = parse_reasoning_efforts(level.strip("`") for level in match.group("list").split("、"))
-        for name in match.group("names").split(" 与 "):
-            efforts[normalize_model_id(name)] = levels
+    for table in extract_html_or_markdown_tables(document.content):
+        for row in table:
+            if not {_EFFORT_MODEL_COLUMN, _EFFORT_LEVELS_COLUMN} <= row.keys():
+                continue
+            levels = parse_reasoning_efforts(level.strip().strip("`") for level in row[_EFFORT_LEVELS_COLUMN].split("、"))
+            for name in row[_EFFORT_MODEL_COLUMN].split("、"):
+                efforts[normalize_model_id(name.strip())] = levels
     if not efforts:
-        raise ValueError("StepFun effort paragraph names no model levels")
+        raise ValueError("StepFun reasoning guide has no effort levels table")
     return efforts
 
 
