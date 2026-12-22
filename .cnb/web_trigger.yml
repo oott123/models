@@ -1,0 +1,5 @@
+branch:
+  - reg: ^master$
+    buttons:
+      - name: Sync from GitHub
+        event: web_trigger_sync

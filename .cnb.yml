@@ -1,0 +1,18 @@
+.sync-from-github: &sync-from-github
+  - name: sync-from-github
+    # A full clone is made below, so the shallow workspace checkout is not needed.
+    git:
+      enable: false
+    stages:
+      - name: mirror master
+        script: |
+          set -e
+          dir=$(mktemp -d)
+          git clone --bare --single-branch --branch master https://github.com/oott123/models.git "$dir"
+          # Non-forced on purpose: fail loudly if CNB has diverged from GitHub.
+          git -C "$dir" push "https://${CNB_TOKEN_USER_NAME}:${CNB_TOKEN}@${CNB_WEB_HOST}/${CNB_REPO_SLUG}.git" master:master
+
+master:
+  # Asia/Shanghai
+  "crontab: 17 6 * * *": *sync-from-github
+  web_trigger_sync: *sync-from-github
