@@ -60,6 +60,17 @@ _MAX_XHIGH_FLOOR = re.compile(r"Claude (?P<major>\d+)(?:\.(?P<minor>\d+))? and l
 _MAX_ONLY = re.compile(r"The only other models that support `max` are (?P<names>.+?)\. They don.t support `xhigh`\.")
 _MODEL_VERSION = re.compile(r"^claude-[a-z]+-(?P<major>\d+)(?:-(?P<minor>\d+))?$")
 _NAME_LIST_SEPARATOR = re.compile(r",\s*(?:and\s+)?|\s+and\s+")
+# The "Default effort level" section lists the exceptions and then states the
+# default of every other model that accepts effort: "The following models
+# default to `medium`:" followed by a bullet list of names, then "Every other
+# [model that supports effort](...) defaults to `high`."
+_DEFAULT_EFFORT_SECTION = re.compile(r"^#+ Default effort level\n(?P<body>.*?)(?=^#|\Z)", flags=re.M | re.S)
+_DEFAULT_EFFORT_LIST = re.compile(
+    r"The following models default to `(?P<level>\w+)`:\s*\n(?P<items>(?:\s*[*-] .+\n)+)",
+)
+_DEFAULT_EFFORT_OTHERS = re.compile(
+    r"Every other \[?model that supports effort\]?(?:\([^)]*\))? defaults to `(?P<level>\w+)`",
+)
 
 
 class Plugin:
@@ -148,7 +159,16 @@ class Plugin:
         effort = next((document for document in documents if document.url == EFFORT_URL), None)
         if effort is not None:
             levels = _effort_levels(effort)
-            defaults = _default_efforts(overview) if overview is not None else {}
+            defaults = _effort_page_defaults(effort, levels)
+            if overview is not None:
+                # The overview's "Default effort" row covers only the latest
+                # models; it must agree with the effort page.
+                for model_id, level in _default_efforts(overview).items():
+                    if defaults.get(model_id, level) != level:
+                        raise ValueError(
+                            f"conflicting default effort for {model_id!r}: {defaults[model_id]} vs {level}"
+                        )
+                    defaults[model_id] = level
             # Models the effort page does not list do not accept effort.
             models = {
                 model_id: model.model_copy(
@@ -215,6 +235,32 @@ def _default_efforts(document: RawDocument) -> dict[str, ReasoningEffort]:
                 if model_name != label_header:
                     model_id = normalize_model_id(_clean_model_name(model_name))
                     defaults[model_id] = parse_reasoning_efforts([value.strip().strip("`")])[0]
+    return defaults
+
+
+def _effort_page_defaults(
+    document: RawDocument,
+    levels: dict[str, list[ReasoningEffort]],
+) -> dict[str, ReasoningEffort]:
+    section = _DEFAULT_EFFORT_SECTION.search(document.content)
+    if section is None:
+        raise ValueError("Anthropic effort page has no default effort level section")
+    body = section.group("body")
+    others = _DEFAULT_EFFORT_OTHERS.search(body)
+    if others is None:
+        raise ValueError("Anthropic effort page does not state the default effort of other models")
+    other_level = parse_reasoning_efforts([others.group("level")])[0]
+    defaults = {model_id: other_level for model_id in levels}
+    for listed in _DEFAULT_EFFORT_LIST.finditer(body):
+        level = parse_reasoning_efforts([listed.group("level")])[0]
+        for line in listed.group("items").splitlines():
+            model_id = normalize_model_id(_clean_model_name(line.strip().lstrip("*-").strip()))
+            if model_id not in levels:
+                raise ValueError(f"Anthropic effort page names unsupported default effort model {model_id!r}")
+            defaults[model_id] = level
+    for model_id, level in defaults.items():
+        if level not in levels[model_id]:
+            raise ValueError(f"Anthropic default effort {level!r} is not a level of {model_id!r}")
     return defaults
 
 

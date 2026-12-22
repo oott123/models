@@ -469,14 +469,18 @@ def test_anthropic_effort_page_sets_levels(tmp_path: Path) -> None:
     provider = AnthropicPlugin().parse(documents, _context(tmp_path))
     models = {model.id: model for model in provider.models}
 
-    # The default comes from the overview's "Default effort" row.
+    # The effort page lists Opus 5.5 among the models that default to `medium`.
     assert models["claude-opus-5-5"].reasoning_efforts == ["low", "medium", "high", "xhigh", "max"]
     assert models["claude-opus-5-5"].default_reasoning_effort == "medium"
     # "Claude 4.7 and later models support both levels."
     assert models["claude-opus-4-7"].reasoning_efforts == ["low", "medium", "high", "xhigh", "max"]
-    # Opus 4.6 is listed for max but not for xhigh, and has no overview default.
+    # Opus 4.6 is listed for max but not for xhigh.
     assert models["claude-opus-4-6"].reasoning_efforts == ["low", "medium", "high", "max"]
-    assert models["claude-opus-4-6"].default_reasoning_effort is None
+    # "Every other model that supports effort defaults to `high`", including
+    # models absent from the overview's "Default effort" row.
+    assert models["claude-opus-4-6"].default_reasoning_effort == "high"
+    assert models["claude-sonnet-5"].default_reasoning_effort == "high"
+    assert models["claude-opus-4-5"].default_reasoning_effort == "high"
     # supportedModels pins Opus 4.5 as "claude-opus-4-5-20251101".
     assert models["claude-opus-4-5"].reasoning_efforts == ["low", "medium", "high"]
     # Models the effort page does not list do not accept effort.
