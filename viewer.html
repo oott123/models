@@ -404,7 +404,7 @@
     <main class="shell">
       <header class="topbar">
         <div class="title-block">
-          <p class="eyebrow">dist/pricing.json</p>
+          <p class="eyebrow">dist/models.json</p>
           <h1>模型价格浏览器</h1>
         </div>
         <div class="meta" aria-label="价格导出摘要">
@@ -756,9 +756,9 @@
 
       async function loadPricing() {
         try {
-          const response = await fetch("dist/pricing.json", { cache: "no-store" });
+          const response = await fetch("dist/models.json", { cache: "no-store" });
           if (!response.ok) {
-            throw new Error(`加载 dist/pricing.json 时返回 HTTP ${response.status}`);
+            throw new Error(`加载 dist/models.json 时返回 HTTP ${response.status}`);
           }
 
           const data = await response.json();
@@ -774,7 +774,7 @@
           renderProviders();
           renderTable();
         } catch (error) {
-          elements.resultSummary.innerHTML = '<span class="error">无法加载 dist/pricing.json</span>';
+          elements.resultSummary.innerHTML = '<span class="error">无法加载 dist/models.json</span>';
           elements.pricingRows.innerHTML = `
             <tr>
               <td colspan="9">

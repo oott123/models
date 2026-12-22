@@ -11,7 +11,7 @@ This Python package uses a `src/` layout. The CLI entry point is `src/models_pri
 - `uv run models-pricing list-providers --json`: list built-in providers in JSON form.
 - `uv run models-pricing export --pretty`: export normalized pricing for all providers.
 - `uv run models-pricing export --provider openai --output pricing.json --pretty`: export a selected provider to a file.
-- `uv run models-pricing export --output dist/pricing.json --pretty`: refresh the committed distribution JSON after code or fixture changes.
+- `uv run models-pricing export --output dist/models.json --pretty`: refresh the committed distribution JSON after code or fixture changes.
 - `bash scripts/download-fixtures.sh`: refresh provider pricing fixtures used by tests.
 
 ## Coding Style & Naming Conventions
@@ -24,7 +24,7 @@ Prefer snake_case for functions, variables, and modules. Keep formatting consist
 
 Tests use `pytest`, configured with `pythonpath = ["src"]`. Add tests under `tests/` using the `test_*.py` naming pattern. Keep default tests deterministic and offline by relying on fixtures in `tests/fixtures/`. When changing provider parsing, include fixture coverage and schema or normalization assertions where applicable.
 
-After every code or fixture change, run `uv run models-pricing export --output dist/pricing.json --pretty` so the distribution JSON stays current with the implementation.
+After every code or fixture change, run `uv run models-pricing export --output dist/models.json --pretty` so the distribution JSON stays current with the implementation.
 
 ## Commit & Pull Request Guidelines
 
